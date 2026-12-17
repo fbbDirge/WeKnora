@@ -181,6 +181,13 @@
             </span>
           </template>
         </t-tab-panel>
+        <t-tab-panel v-if="canManageDSH" value="dsh">
+          <template #label>
+            <span class="members-tab-label"><t-icon name="secured" size="16px" />
+              {{ $t('dshConnection.title') }}
+            </span>
+          </template>
+        </t-tab-panel>
       </t-tabs>
       <t-input v-show="activeListTab === 'members'" v-model="searchQuery" class="members-list-search"
         :placeholder="$t('tenantMember.searchPlaceholder')" :aria-label="$t('tenantMember.searchPlaceholder')" clearable>
@@ -189,6 +196,8 @@
     </div>
 
     <div class="members-tab-layout">
+      <DSHConnection v-if="activeListTab === 'dsh' && canManageDSH && authStore.effectiveTenantId"
+        :key="authStore.effectiveTenantId" :tenant-id="authStore.effectiveTenantId" />
       <div v-if="canManage" v-show="activeListTab === 'invitations'" class="pending-invitations-section">
         <div class="pending-invitations-header">
           <span class="pending-invitations-desc">
@@ -342,6 +351,27 @@
                     <t-icon :name="roleIcon(row.role)" size="14px" />
                     {{ $t('tenantMember.role.' + row.role) }}
                   </span>
+                </div>
+              </template>
+              <template #department="{ row }">
+                <div class="dept-cell">
+                  <t-select
+                    :model-value="memberDepartmentIds(row.user_id)"
+                    multiple
+                    filterable
+                    clearable
+                    :borderless="true"
+                    :min-collapsed-num="2"
+                    :loading="!!departmentSavingByUser[row.user_id]"
+                    :disabled="!!departmentSavingByUser[row.user_id]"
+                    :options="departmentOptions"
+                    :popup-props="roleSelectPopupProps"
+                    :placeholder="row.role === 'owner' || row.role === 'admin'
+                      ? $t('permissionGroups.memberAdminAllShort')
+                      : $t('permissionGroups.assignDeptPlaceholder')"
+                    class="member-dept-select"
+                    @change="(val: string[]) => onMemberDepartmentChange(row, val)"
+                  />
                 </div>
               </template>
               <template #joined_at="{ row }">{{ formatDate(row.joined_at) }}</template>
@@ -512,6 +542,7 @@ import { computed, nextTick, onBeforeUnmount, onUnmounted, reactive, ref, watch 
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import SettingDrawer from '@/components/settings/SettingDrawer.vue'
+import DSHConnection from './DSHConnection.vue'
 import { copyWithToast } from '@/utils/clipboard'
 import { useAuthStore } from '@/stores/auth'
 import { AUDIT_ACTION_I18N_ROOTS } from '@/i18n/auditActionRegistry'
@@ -537,6 +568,11 @@ import {
   type AuditAction,
   type AuditOutcome,
 } from '@/api/tenant/audit-log'
+import {
+  listPermissionGroups,
+  setMemberPermissionGroups,
+  type PermissionGroup,
+} from '@/api/tenant/permission-groups'
 
 const { t, tm, locale } = useI18n()
 const authStore = useAuthStore()
@@ -582,6 +618,9 @@ let membersDisposed = false
 const membersTotal = ref(0)
 const membersPage = ref(1)
 const membersPageSize = ref(DEFAULT_MEMBERS_PAGE_SIZE)
+
+const departmentGroups = ref<PermissionGroup[]>([])
+const departmentSavingByUser = reactive<Record<string, boolean>>({})
 
 const invitationsTotal = ref(0)
 const invitationsPage = ref(1)
@@ -655,8 +694,11 @@ const canManage = computed(
 // Admin+ (and cross-tenant superusers) can view the audit log. Mirrors
 // the server's g.Admin() guard on /tenants/:id/audit-log so we don't
 // render a tab that would just 403.
-watch(canManage, (allowed) => {
-  if (!allowed) activeListTab.value = 'members'
+const canManageDSH = computed(() => currentRole.value === 'owner' || authStore.isSystemAdmin === true)
+watch([canManage, canManageDSH], ([canInvite, canBind]) => {
+  if ((activeListTab.value === 'invitations' && !canInvite) || (activeListTab.value === 'dsh' && !canBind)) {
+    activeListTab.value = 'members'
+  }
 })
 
 const canViewAudit = computed(
@@ -736,11 +778,61 @@ function roleMatrixIcon(role: TenantRole): string {
   }
 }
 
+const departmentOptions = computed(() =>
+  departmentGroups.value.map((g) => ({ label: g.name, value: g.id })),
+)
+
+function memberDepartmentIds(userId: string): string[] {
+  return departmentGroups.value
+    .filter((g) => g.member_ids.includes(userId))
+    .map((g) => g.id)
+}
+
+async function loadDepartmentGroups() {
+  if (!canViewAudit.value || !activeTenantId.value) {
+    departmentGroups.value = []
+    return
+  }
+  try {
+    const res = await listPermissionGroups(activeTenantId.value)
+    departmentGroups.value = Array.isArray(res?.data) ? res.data : []
+  } catch {
+    // Non-blocking: members table remains usable even if department groups fail to load.
+  }
+}
+
+async function onMemberDepartmentChange(row: TenantMember, nextIds: string[]) {
+  const tenantId = activeTenantId.value
+  if (!tenantId || departmentSavingByUser[row.user_id]) return
+  const cleanIds = Array.isArray(nextIds) ? nextIds.filter(Boolean) : []
+  departmentSavingByUser[row.user_id] = true
+  try {
+    await setMemberPermissionGroups(tenantId, row.user_id, cleanIds)
+    const idSet = new Set(cleanIds)
+    departmentGroups.value = departmentGroups.value.map((g) => {
+      const others = g.member_ids.filter((uid) => uid !== row.user_id)
+      return {
+        ...g,
+        member_ids: idSet.has(g.id) ? [...others, row.user_id] : others,
+      }
+    })
+    MessagePlugin.success(t('permissionGroups.memberDeptSynced'))
+  } catch (err: any) {
+    MessagePlugin.error(err?.message || t('common.saveFailed'))
+    void loadDepartmentGroups()
+  } finally {
+    departmentSavingByUser[row.user_id] = false
+  }
+}
+
 const columns = computed(() => [
-  { colKey: 'member', title: t('tenantMember.columns.member'), ellipsis: true, minWidth: 230 },
-  { colKey: 'role', title: t('tenantMember.columns.role'), width: 168 },
-  { colKey: 'joined_at', title: t('tenantMember.columns.joinedAt'), width: 154 },
-  { colKey: 'actions', title: t('tenantMember.columns.operations'), width: 88, align: 'left' },
+  { colKey: 'member', title: t('tenantMember.columns.member'), ellipsis: true, minWidth: 210 },
+  { colKey: 'role', title: t('tenantMember.columns.role'), width: 152 },
+  ...(canViewAudit.value && departmentGroups.value.length > 0
+    ? [{ colKey: 'department', title: t('permissionGroups.colDepartment'), minWidth: 184 }]
+    : []),
+  { colKey: 'joined_at', title: t('tenantMember.columns.joinedAt'), width: 148 },
+  { colKey: 'actions', title: t('tenantMember.columns.operations'), width: 80, align: 'left' },
 ])
 
 function memberPrimary(row: { username?: string; email?: string }) {
@@ -1541,10 +1633,17 @@ watch(
       invitationsPageSize.value = 20
       invitationsTotal.value = 0
       loadInvitations()
+      void loadDepartmentGroups()
     }
   },
   { immediate: true },
 )
+
+watch(activeListTab, (tab) => {
+  if (tab === 'members' && activeTenantId.value) {
+    void loadDepartmentGroups()
+  }
+})
 </script>
 
 <style lang="less" scoped>
@@ -1554,6 +1653,15 @@ watch(
 .tenant-members {
   .settings-list-page();
   container-type: inline-size;
+}
+
+.dept-cell {
+  min-width: 0;
+}
+
+.member-dept-select {
+  width: 100%;
+  max-width: 240px;
 }
 
 .member-cell {

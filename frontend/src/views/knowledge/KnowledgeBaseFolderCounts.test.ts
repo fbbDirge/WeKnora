@@ -62,11 +62,12 @@ async function setup(t: TestContext, tree: unknown) {
     getCardDetails: t.mock.fn(), getfDetails() {}, onVisibleChange() {},
   }
   const listKnowledgeFolders = t.mock.fn(async (_id: string) => ({ data: tree }))
+  const openUpload = t.mock.fn(async (_options: { targetFolder: string }) => ({ files: [], urls: [] }))
   const fetchKnowledgeBaseById = t.mock.fn(async (_id: string, _force: boolean) => ({ id: 'kb', type: 'document' }))
   const page = f.component(new URL('./KnowledgeBase.vue', import.meta.url), {
     'vue-router': { useRoute: () => route, useRouter: () => ({ replace() {} }) },
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
-    'tdesign-vue-next': { MessagePlugin: {} },
+    'tdesign-vue-next': { MessagePlugin: { success() {} } },
     '@/hooks/useKnowledgeBase': () => hook,
     '@/stores/ui': { useUIStore: () => ({ clearSelectedTagIds() {} }) },
     '@/stores/organization': { useOrganizationStore: () => ({ sharedKnowledgeBases: [], getKBPermission: () => 'owner' }) },
@@ -75,7 +76,7 @@ async function setup(t: TestContext, tree: unknown) {
       fetchKnowledgeBaseById, rawKnowledgeBases: [], async ensureKnowledgeBases() {},
     }) },
     '@/stores/editorResources': { useEditorResourcesStore: () => ({ parserEngines: [], async ensureParserEngines() {} }) },
-    '@/stores/uploadConfirm': { useUploadConfirmStore: () => ({}) },
+    '@/stores/uploadConfirm': { useUploadConfirmStore: () => ({ open: openUpload }) },
     '@/stores/uploadTasks': { useUploadTasksStore: () => ({}) },
     '@/hooks/useMarqueeSelect': { useMarqueeSelect: () => ({}) },
     '@/composables/useAssistantPageContext': { useAssistantPageContext() {} },
@@ -84,7 +85,7 @@ async function setup(t: TestContext, tree: unknown) {
     '@/api/knowledge-base/index': { listKnowledgeFolders, listKnowledgeTags: async () => ({ data: { data: [], total: 0 } }) },
   })
   await flush()
-  return { ...f, ...page, hook, listKnowledgeFolders }
+  return { ...f, ...page, hook, listKnowledgeFolders, openUpload }
 }
 
 async function selectFolder(f: Awaited<ReturnType<typeof setup>>, path: string) {
@@ -277,6 +278,48 @@ test('filtering keeps the no-match empty message', async t => {
 test('a knowledge base without folders keeps the onboarding empty state', async t => {
   const f = await setup(t, { root_document_count: 0, total_document_count: 0, folders: [] })
   assert.equal(f.vm.folderEmptyState, 'none')
+})
+
+test('creating an empty folder opens it for browsing and upload even if an older tree arrives later', async t => {
+  const node = { path: '培训', name: '培训', document_count: 0, total_count: 0 }
+  const tree = { root_document_count: 0, total_document_count: 0, folders: [] as typeof node[] }
+  const f = await setup(t, tree)
+  let finishOldRead!: (reply: { data: unknown }) => void
+  f.listKnowledgeFolders.mock.mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve }))
+  const oldRead = f.vm.loadFolderTree('kb')
+  tree.folders.push(node)
+  f.vm.handleFolderCreated(node.path)
+  await flush()
+  finishOldRead({ data: { ...tree, folders: [] } })
+  await oldRead
+  assert.equal(f.vm.selectedFolderPath, node.path)
+  assert.equal(f.vm.folderEmptyState, 'folder')
+  assert.equal(f.vm.folderOptions[0].path, node.path)
+  assert.equal(f.vm.filterParams.folder_path, node.path)
+  await f.vm.openUploadConfirmDialog([{ name: '读我.txt' }])
+  assert.equal(f.openUpload.mock.calls[0].arguments[0].targetFolder, node.path)
+})
+
+test('the new-folder form preserves the name after a duplicate and submits one child under the selected folder', async t => {
+  const onCreated = t.mock.fn()
+  const createKnowledgeFolder = t.mock.fn(async (_kb: string, path: string) => ({ data: { folder_path: path } }))
+  createKnowledgeFolder.mock.mockImplementationOnce(async () => { throw { status: 409 } })
+  const { vm } = fixture(t).component(new URL('./components/CreateKnowledgeFolder.vue', import.meta.url), {
+    'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
+    '@/api/knowledge-base/index': { createKnowledgeFolder },
+  }, { kbId: 'kb', parentPath: '资料', onCreated })
+  vm.open()
+  vm.name = '培训'
+  await vm.submit()
+  assert.equal(vm.visible, true)
+  assert.equal(vm.name, '培训')
+  assert.equal(vm.error, 'knowledgeBase.moveToFolder.duplicate')
+  vm.name = '讲义'
+  await Promise.all([vm.submit(), vm.submit()])
+  assert.equal(onCreated.mock.callCount(), 1)
+  assert.deepEqual(onCreated.mock.calls[0].arguments, ['资料/讲义'])
+  assert.deepEqual(createKnowledgeFolder.mock.calls.map(c => Array.from(c.arguments)), [['kb', '资料/培训'], ['kb', '资料/讲义']])
+  assert.equal(vm.visible, false)
 })
 
 // The rendered count and message come from the template, which the mounted

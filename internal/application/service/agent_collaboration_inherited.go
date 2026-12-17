@@ -151,8 +151,11 @@ func (s *sessionService) restoreInheritedConfig(
 			return nil, errors.New("inherited knowledge scope is no longer authorized")
 		}
 	}
-	roleEnforced := s.cfg != nil && s.cfg.Tenant.IsRBACEnforced()
-	writable := kbWritableIDs(ctx, s.kbShareService, cfg.SearchTargets, roleEnforced)
+	writable, err := s.writableWikiKBIDs(ctx, cfg.SearchTargets)
+	if err != nil {
+		return nil, err
+	}
+	cfg.WritableKBIDs = nil
 	for _, id := range snapshot.WritableKBIDs {
 		if slices.Contains(writable, id) {
 			cfg.WritableKBIDs = append(cfg.WritableKBIDs, id)

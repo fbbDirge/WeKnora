@@ -14,6 +14,7 @@ import {
   isFilteringDocuments,
   isFolderUpload,
   joinFolderPath,
+  newFolderPath,
   MAX_FOLDER_DEPTH,
   MAX_FOLDER_PATH_LENGTH,
   MAX_FOLDER_SEGMENT_LENGTH,
@@ -239,6 +240,16 @@ test('folder paths typed by the user are canonicalized like the server does', ()
   assert.equal(normalizeFolderPath('///'), '')
   assert.equal(joinFolderPath('handbook', 'policies '), 'handbook/policies')
   assert.equal(joinFolderPath('', 'handbook'), 'handbook')
+})
+
+test('a newly created directory is one child and fits the server UTF-8 byte limits', () => {
+  assert.equal(newFolderPath('', ' 资料 '), '资料')
+  assert.equal(newFolderPath('资料', '本周'), '资料/本周')
+  for (const name of ['..', 'a.', 'a/b', 'a\\b', '中'.repeat(43)]) {
+    assert.equal(newFolderPath('parent', name), undefined)
+  }
+  assert.equal(newFolderPath(Array(MAX_FOLDER_DEPTH).fill('a').join('/'), 'child'), undefined)
+  assert.equal(newFolderPath(Array(8).fill('中'.repeat(42)).join('/'), '资料文件夹'), undefined)
 })
 
 test('folder paths typed by the user respect the same depth and length caps as the server', () => {

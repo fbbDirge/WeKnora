@@ -8687,7 +8687,7 @@
         },
         "/knowledge-bases/{id}/knowledge/folders": {
             "get": {
-                "description": "返回知识库内由文件夹上传形成的目录树，包含每个文件夹的直接文档数与含子目录的总数",
+                "description": "返回知识库内主动创建和由文档路径形成的目录树，包含每个文件夹的直接文档数与含子目录的总数",
                 "consumes": [
                     "application/json"
                 ],
@@ -8828,6 +8828,83 @@
                     "target": "knowledge_base.get"
                 },
                 "x-agent-hint": "Moves a document folder and everything under it to a new path; an existing path is merged into."
+            },
+            "post": {
+                "description": "在知识库中创建可独立保留的空文件夹，沿用文档上传权限",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "知识管理"
+                ],
+                "summary": "新建文档文件夹",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "知识库 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "文件夹相对路径",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.KnowledgeFolderPath"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "创建成功",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/internal_handler.DataResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/internal_handler.KnowledgeFolderPath"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "无效路径",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "403": {
+                        "description": "权限不足",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    },
+                    "409": {
+                        "description": "同名文件夹已存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
             }
         },
         "/knowledge-bases/{id}/knowledge/manual": {
@@ -30042,6 +30119,10 @@
                     "description": "Unique task ID",
                     "type": "string"
                 },
+                "source_knowledge_base_id": {
+                    "description": "Workspace KB used as the evaluation template",
+                    "type": "string"
+                },
                 "start_time": {
                     "description": "Task start time",
                     "type": "string"
@@ -40812,6 +40893,13 @@
                         }
                     ]
                 },
+                "department_permission": {
+                    "type": "string",
+                    "enum": [
+                        "editor",
+                        "viewer"
+                    ]
+                },
                 "description": {
                     "description": "Description of the knowledge base",
                     "type": "string",
@@ -41028,6 +41116,18 @@
                     ],
                     "x-agent": true,
                     "x-agent-detail": true
+                }
+            }
+        },
+        "internal_handler.KnowledgeFolderPath": {
+            "type": "object",
+            "required": [
+                "folder_path"
+            ],
+            "properties": {
+                "folder_path": {
+                    "type": "string",
+                    "x-agent": "folder_path"
                 }
             }
         },
@@ -44332,6 +44432,9 @@
                 "api_key": {
                     "type": "string"
                 },
+                "bound_user_id": {
+                    "type": "string"
+                },
                 "capabilities": {
                     "type": "array",
                     "items": {
@@ -44374,6 +44477,9 @@
             "type": "object",
             "properties": {
                 "api_key": {
+                    "type": "string"
+                },
+                "bound_user_id": {
                     "type": "string"
                 },
                 "capabilities": {

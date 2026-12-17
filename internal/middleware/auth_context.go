@@ -87,6 +87,9 @@ func applyAuthSession(c *gin.Context, s authSession) {
 	if s.User != nil {
 		userID = s.User.ID
 	}
+	if s.APIKeyScope != nil && !s.APIKeyScope.IsPlatform() && s.APIKeyScope.BoundUserID != "" {
+		userID = s.APIKeyScope.BoundUserID
+	}
 	ctx = types.WithCaller(ctx, types.Caller{TenantID: s.TenantID, UserID: userID, Role: s.Role})
 	c.Request = c.Request.WithContext(ctx)
 }

@@ -66,6 +66,7 @@ const (
 type AutomationService struct {
 	db       *gorm.DB
 	agents   interfaces.CustomAgentService
+	groups   interfaces.PermissionGroupRepository
 	users    interfaces.UserService
 	members  interfaces.TenantMemberService
 	tenants  interfaces.TenantService
@@ -105,10 +106,11 @@ func NewAutomationService(
 	grants interfaces.AgentGrantRepository,
 	notices *NotificationService,
 	models interfaces.ModelService,
+	groups interfaces.PermissionGroupRepository,
 ) *AutomationService {
 	s := &AutomationService{
 		db: db, agents: agents, users: users, members: members, tenants: tenants,
-		messages: messages, grants: grants, notices: notices, models: models,
+		messages: messages, grants: grants, notices: notices, models: models, groups: groups,
 		instance: uuid.NewString(),
 		now:      time.Now,
 		wake:     make(chan struct{}, 1),

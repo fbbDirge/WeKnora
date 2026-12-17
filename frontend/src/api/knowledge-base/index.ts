@@ -595,6 +595,10 @@ export function listKnowledgeFolders(kbId: string, options?: KnowledgeReadOption
   return get(withKnowledgeReadContext(`/api/v1/knowledge-bases/${kbId}/knowledge/folders`, options), { signal: options?.signal });
 }
 
+export function createKnowledgeFolder(kbId: string, folderPath: string) {
+  return post<{ data: { folder_path: string } }>(`/api/v1/knowledge-bases/${kbId}/knowledge/folders`, { folder_path: folderPath });
+}
+
 /**
  * Re-file documents under `folderPath` ('' = knowledge base top level). Folders
  * are derived from the stored paths, so a path that does not exist yet is

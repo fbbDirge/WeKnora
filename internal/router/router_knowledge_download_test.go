@@ -94,6 +94,26 @@ func TestKnowledgeDownloadRejectsTenantViewer(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, rec.Code, "body=%s", rec.Body.String())
 }
 
+func TestBoundKeyCannotReadHiddenDocumentOrDownloadAsViewer(t *testing.T) {
+	engine := newKnowledgeDownloadRouteTestEngine(t, types.TenantRoleViewer,
+		&types.Knowledge{ID: "doc", KnowledgeBaseID: "kb", TenantID: 1},
+		&types.KnowledgeBase{ID: "kb", TenantID: 1}, nil)
+	for _, tc := range []struct {
+		path       string
+		department map[string]types.OrgMemberRole
+	}{
+		{"/api/v1/knowledge/doc", map[string]types.OrgMemberRole{}},
+		{"/api/v1/knowledge/doc/download", map[string]types.OrgMemberRole{"kb": types.OrgRoleEditor}},
+	} {
+		ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 1, UserID: "member", Role: types.TenantRoleViewer})
+		ctx = types.WithTenantAPIKeyScope(ctx, types.TenantAPIKeyScope{BoundUserID: "member", FullAccess: true})
+		ctx = types.WithDepartmentKBScope(ctx, tc.department)
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, nil).WithContext(ctx))
+		require.Equal(t, http.StatusForbidden, w.Code, "%s: %s", tc.path, w.Body.String())
+	}
+}
+
 func TestKnowledgeDownloadRejectsReadOnlySharedKB(t *testing.T) {
 	engine := newKnowledgeDownloadRouteTestEngine(
 		t,

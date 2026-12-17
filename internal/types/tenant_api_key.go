@@ -18,6 +18,7 @@ import (
 type TenantAPIKey struct {
 	ID               uint64          `json:"id" gorm:"primaryKey;autoIncrement"`
 	TenantID         *uint64         `json:"tenant_id,omitempty" gorm:"index"`
+	BoundUserID      string          `json:"bound_user_id,omitempty" gorm:"type:varchar(36);not null;default:''"`
 	ScopeType        APIKeyScopeType `json:"scope_type" gorm:"type:varchar(16);not null;default:tenant;index"`
 	Name             string          `json:"name" gorm:"type:varchar(128);not null"`
 	KeyHash          string          `json:"-" gorm:"type:varchar(64);not null;uniqueIndex"`
@@ -267,6 +268,7 @@ func (k *TenantAPIKey) AfterFind(tx *gorm.DB) error {
 
 // TenantAPIKeyScope is the request-context projection used by middleware.
 type TenantAPIKeyScope struct {
+	BoundUserID      string
 	KeyID            uint64
 	Name             string
 	ScopeType        APIKeyScopeType
@@ -293,6 +295,7 @@ func TenantAPIKeyScopeFromContext(ctx context.Context) (TenantAPIKeyScope, bool)
 func (s TenantAPIKeyScope) Normalize() TenantAPIKeyScope {
 	return TenantAPIKeyScope{
 		KeyID:            s.KeyID,
+		BoundUserID:      s.BoundUserID,
 		Name:             s.Name,
 		ScopeType:        NormalizeAPIKeyScopeType(s.ScopeType),
 		FullAccess:       s.FullAccess,

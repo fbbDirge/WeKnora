@@ -85,6 +85,8 @@ func (r *StoredResource) BeforeCreate(_ *gorm.DB) error {
 // MessageFileBindings contains authoritative file origins for an authorized message.
 // MessageArtifact requires an explicit artifact binding to that exact message.
 type MessageFileBindings struct {
+	// CallerAttachment is a live temporary upload bound to the authenticated user's session.
+	CallerAttachment bool
 	KnowledgeBaseIDs []string
 	MessageArtifact  bool
 }

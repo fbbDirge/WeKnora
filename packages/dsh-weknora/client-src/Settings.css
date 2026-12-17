@@ -1,0 +1,84 @@
+.wkn-settings {
+  --wkn-ink: var(--dsw-alias-label-primary, CanvasText);
+  --wkn-muted: var(--dsw-alias-label-secondary, GrayText);
+  --wkn-fill: var(--dsw-alias-interactive-bg-hover, ButtonFace);
+  --wkn-surface: var(--dsw-alias-settings-card-fill, Canvas);
+  --wkn-border: var(--dsw-alias-settings-card-stroke, #d9dbde);
+  display: grid;
+  gap: 24px;
+  width: 100%;
+  min-width: 0;
+  padding-block: 8px;
+  color: var(--wkn-ink);
+  font: inherit;
+  container: wkn-settings / inline-size;
+}
+.wkn-settings *, .wkn-settings *::before { box-sizing: border-box; }
+.wkn-settings h2, .wkn-settings h3, .wkn-settings p { margin: 0; }
+.wkn-settings h2 { font-size: 18px; font-weight: 550; line-height: 28px; }
+.wkn-settings h3, .wkn-settings summary { font-size: 14px; font-weight: 550; line-height: 22px; }
+.wkn-settings form { display: grid; gap: 22px; min-width: 0; }
+.wkn-settings .wkn-section { display: grid; gap: 8px; min-width: 0; }
+.wkn-settings .wkn-card {
+  min-width: 0;
+  padding-inline: 16px;
+  border: 1px solid var(--wkn-border);
+  border-radius: var(--dsw-radius-xl, 12px);
+  background: var(--wkn-surface);
+}
+.wkn-settings .wkn-field {
+  display: grid;
+  grid-template-columns: minmax(110px, .85fr) minmax(160px, 1.35fr);
+  align-items: start;
+  gap: 8px 16px;
+  padding-block: 15px;
+}
+.wkn-settings .wkn-field + .wkn-field { border-block-start: 1px solid var(--dsw-alias-border-l2, var(--wkn-border)); }
+.wkn-settings label { display: block; font-size: 14px; line-height: 1.55; font-weight: 500; }
+.wkn-settings .wkn-field-text { padding-block-start: 5px; }
+.wkn-settings .wkn-hint, .wkn-settings .wkn-feedback { color: var(--wkn-muted); font-size: 12px; line-height: 1.6; }
+.wkn-settings .wkn-hint { margin-top: 3px; }
+.wkn-settings .wkn-feedback { font-size: 13px; overflow-wrap: anywhere; }
+.wkn-settings [role="alert"] { color: var(--dsw-alias-state-error-primary, #b34235); }
+.wkn-settings .wkn-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--wkn-ink);
+  background: var(--wkn-fill);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.wkn-settings select.wkn-input { cursor: pointer; }
+.wkn-settings .wkn-input:disabled { opacity: .75; cursor: default; }
+.wkn-settings :is(input, select, summary, button):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, Highlight); outline-offset: 2px; }
+.wkn-settings .wkn-input::placeholder { color: var(--wkn-muted); }
+.wkn-settings .wkn-control { display: grid; gap: 7px; min-width: 0; }
+.wkn-settings .wkn-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.wkn-settings .wkn-button {
+  width: max-content;
+  max-width: 100%;
+  border: 1px solid var(--wkn-border);
+  border-radius: 8px;
+  padding: 7px 14px;
+  min-height: 34px;
+  color: var(--wkn-ink);
+  background: var(--wkn-surface);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.wkn-settings .wkn-save { background: var(--wkn-ink); color: var(--dsw-alias-bg-base, Canvas); border-color: transparent; }
+.wkn-settings .wkn-button:disabled { opacity: .45; cursor: default; }
+.wkn-settings details { min-width: 0; }
+.wkn-settings summary { width: fit-content; cursor: pointer; }
+.wkn-settings details[open] > .wkn-card { margin-top: 8px; }
+@container wkn-settings (max-width: 540px) {
+  .wkn-settings .wkn-field { grid-template-columns: minmax(0, 1fr); }
+  .wkn-settings .wkn-field-text { padding-block-start: 0; }
+}

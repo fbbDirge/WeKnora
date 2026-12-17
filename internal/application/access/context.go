@@ -36,7 +36,10 @@ func WithSharedAgent(ctx context.Context, agent *types.CustomAgent) context.Cont
 // HasKBGrant checks only previously resolved resource access. It never infers
 // ownership from the execution tenant, and always reapplies API-key scope.
 func HasKBGrant(ctx context.Context, kbID string, tenantID uint64, required types.OrgMemberRole) bool {
-	if !required.IsValid() || types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, kbID) != nil {
+	if !required.IsValid() || types.AuthorizeKnowledgeBaseIDs(ctx, kbID) != nil {
+		return false
+	}
+	if role, restricted := types.DepartmentKBPermission(ctx, kbID); restricted && !role.HasPermission(required) {
 		return false
 	}
 	caller := types.CallerFromContext(ctx)
@@ -80,8 +83,11 @@ func (p *KBPermissions) Check(kbID string, ownerTenantID uint64, required types.
 	if kbID == "" || ownerTenantID == 0 || !required.IsValid() {
 		return false, nil
 	}
-	if err := types.AuthorizeTenantAPIKeyKnowledgeBases(p.ctx, kbID); err != nil {
+	if err := types.AuthorizeKnowledgeBaseIDs(p.ctx, kbID); err != nil {
 		return false, err
+	}
+	if role, restricted := types.DepartmentKBPermission(p.ctx, kbID); restricted && !role.HasPermission(required) {
+		return false, nil
 	}
 	if (p.caller.TenantID == ownerTenantID && required == types.OrgRoleViewer) ||
 		HasKBGrant(p.ctx, kbID, ownerTenantID, required) {

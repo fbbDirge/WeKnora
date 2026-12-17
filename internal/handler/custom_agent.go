@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/im"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -313,7 +315,7 @@ func (h *CustomAgentHandler) CreateAgent(c *gin.Context) {
 		secutils.SanitizeForLog(createdAgent.ID), secutils.SanitizeForLog(createdAgent.Name))
 	resp := gin.H{
 		"success": true,
-		"data":    createdAgent,
+		"data":    types.VisibleAgentKnowledgeScope(ctx, createdAgent),
 	}
 	if toolWarnings != nil {
 		resp["allowed_tools_warnings"] = toolWarnings
@@ -370,7 +372,7 @@ func (h *CustomAgentHandler) GetAgent(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
-		"data":    agent,
+		"data":    types.VisibleAgentKnowledgeScope(ctx, agent),
 	})
 }
 
@@ -411,8 +413,7 @@ func (h *CustomAgentHandler) ListAgents(c *gin.Context) {
 	// quick-answer / smart-reasoning when a user picks "Created by me".
 	creatorFilter := strings.ToLower(strings.TrimSpace(c.Query("creator")))
 	if creatorFilter == "mine" || creatorFilter == "others" {
-		callerUserID, _ := c.Get(types.UserIDContextKey.String())
-		callerUserIDStr, _ := callerUserID.(string)
+		callerUserID := middleware.KBAccessRequest(c).Caller.UserID
 		filtered := make([]*types.CustomAgent, 0, len(agents))
 		for _, ag := range agents {
 			if ag.IsBuiltin {
@@ -422,9 +423,9 @@ func (h *CustomAgentHandler) ListAgents(c *gin.Context) {
 			if ag.CreatedBy == "" {
 				continue
 			}
-			if creatorFilter == "mine" && ag.CreatedBy == callerUserIDStr {
+			if creatorFilter == "mine" && ag.CreatedBy == callerUserID {
 				filtered = append(filtered, ag)
-			} else if creatorFilter == "others" && ag.CreatedBy != callerUserIDStr {
+			} else if creatorFilter == "others" && ag.CreatedBy != callerUserID {
 				filtered = append(filtered, ag)
 			}
 		}
@@ -456,6 +457,10 @@ func (h *CustomAgentHandler) ListAgents(c *gin.Context) {
 	// 批量回填 creator_name，作用同 KB 列表：让前端能区分「我创建」与「同空间其他成员」。
 	// 内建 agent（IsBuiltin=true, CreatedBy=""）不会有 creator_name，前端按 builtin
 	// 分支单独渲染。
+	agents = slices.Clone(agents)
+	for i, agent := range agents {
+		agents[i] = types.VisibleAgentKnowledgeScope(ctx, agent)
+	}
 	enrichAgentCreatorNames(ctx, h.userService, agents)
 
 	c.JSON(http.StatusOK, gin.H{
@@ -759,7 +764,7 @@ func (h *CustomAgentHandler) saveAgentUpdate(c *gin.Context, id string, req Upda
 	logger.Infof(ctx, "Custom agent updated successfully, ID: %s", secutils.SanitizeForLog(id))
 	resp := gin.H{
 		"success": true,
-		"data":    updatedAgent,
+		"data":    types.VisibleAgentKnowledgeScope(ctx, updatedAgent),
 	}
 	if toolWarnings != nil {
 		resp["allowed_tools_warnings"] = toolWarnings
@@ -914,7 +919,7 @@ func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 		secutils.SanitizeForLog(id), secutils.SanitizeForLog(copiedAgent.ID))
 	c.JSON(http.StatusCreated, gin.H{
 		"success": true,
-		"data":    copiedAgent,
+		"data":    types.VisibleAgentKnowledgeScope(ctx, copiedAgent),
 	})
 }
 
@@ -1172,21 +1177,23 @@ func normalizeAgentReasoningEffort(cfg *types.CustomAgentConfig) error {
 }
 
 func authorizeAgentKnowledgeScope(ctx context.Context, cfg types.CustomAgentConfig) error {
-	scope, ok := types.TenantAPIKeyScopeFromContext(ctx)
-	if !ok || !scope.IsKnowledgeBaseRestricted() {
+	if _, key := types.TenantAPIKeyScopeFromContext(ctx); !key {
+		return nil
+	}
+	if _, restricted := types.KnowledgeBaseScopeIDs(ctx); !restricted {
 		return nil
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.KBSelectionMode)) {
 	case "none":
 		return nil
 	case "all":
-		return errors.NewForbiddenError("API key scope does not allow agents that use all knowledge bases")
+		return errors.NewForbiddenError("permission scope does not allow agents that use all knowledge bases")
 	case "selected":
-		return types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, cfg.KnowledgeBases...)
+		return types.AuthorizeKnowledgeBaseIDs(ctx, cfg.KnowledgeBases...)
 	default:
 		if len(cfg.KnowledgeBases) == 0 {
 			return nil
 		}
-		return types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, cfg.KnowledgeBases...)
+		return types.AuthorizeKnowledgeBaseIDs(ctx, cfg.KnowledgeBases...)
 	}
 }

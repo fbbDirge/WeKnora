@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -91,6 +92,45 @@ func newListKBRouter(
 	h := &KnowledgeBaseHandler{service: svc, vectorStoreService: vss}
 	r.GET("/knowledge-bases", h.ListKnowledgeBases)
 	return r
+}
+
+func TestBoundKeyListsOnlyMembersVisibleKnowledgeBases(t *testing.T) {
+	svc := &stubListKBService{kbs: []*types.KnowledgeBase{
+		{ID: "in-both", TenantID: 1, CreatorID: "member"},
+		{ID: "department-only", TenantID: 1, CreatorID: "member"},
+		{ID: "key-only", TenantID: 1, CreatorID: "member"},
+		{ID: "another-members-base", TenantID: 1, CreatorID: "other"},
+	}}
+	r := newListKBRouter(t, svc, nil)
+	for _, tc := range []struct {
+		name, query string
+		department  map[string]types.OrgMemberRole
+		expected    string
+	}{
+		{"intersection", "", map[string]types.OrgMemberRole{"in-both": types.OrgRoleViewer, "department-only": types.OrgRoleEditor}, "in-both"},
+		{"mine uses bound member", "?creator=mine", map[string]types.OrgMemberRole{"in-both": types.OrgRoleViewer, "another-members-base": types.OrgRoleViewer}, "in-both"},
+		{"disjoint", "", map[string]types.OrgMemberRole{"department-only": types.OrgRoleEditor}, ""},
+		{"no assignments", "", map[string]types.OrgMemberRole{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 1, UserID: "member", Role: types.TenantRoleContributor})
+			ctx = types.WithDepartmentKBScope(ctx, tc.department)
+			ctx = types.WithTenantAPIKeyScope(ctx, types.TenantAPIKeyScope{
+				BoundUserID: "member", KnowledgeBaseIDs: types.StringArray{"in-both", "key-only", "another-members-base"},
+			})
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/knowledge-bases"+tc.query, nil).WithContext(ctx))
+			require.Equal(t, http.StatusOK, w.Code)
+			var out struct{ Data []struct{ ID string } }
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+			if tc.expected == "" {
+				require.Empty(t, out.Data)
+			} else {
+				require.Len(t, out.Data, 1)
+				require.Equal(t, tc.expected, out.Data[0].ID)
+			}
+		})
+	}
 }
 
 func TestListKB_EnrichesEnvBoundAndSharedDistinctly(t *testing.T) {

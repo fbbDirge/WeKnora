@@ -4,7 +4,7 @@ import * as vue from 'vue'
 import * as stall from '../../utils/knowledgeProcessingStall.ts'
 import { change, fixture, flush } from '../../test-utils/vueFixture.ts'
 
-async function setup(t: TestContext, translate = (key: string, _params?: unknown) => key) {
+async function setup(t: TestContext, translate = (key: string, _params?: unknown) => key, role: 'admin' | 'contributor' | 'viewer' = 'admin') {
   const f = fixture(t)
   const route = vue.reactive({ params: { kbId: 'kb' }, query: {} })
   const hook = {
@@ -28,8 +28,8 @@ async function setup(t: TestContext, translate = (key: string, _params?: unknown
     'tdesign-vue-next': { MessagePlugin: { success() {}, error() {}, info() {}, warning() {} } },
     '@/hooks/useKnowledgeBase': () => hook,
     '@/stores/ui': { useUIStore: () => ({ clearSelectedTagIds() {} }) },
-    '@/stores/organization': { useOrganizationStore: () => ({ sharedKnowledgeBases: [], getKBPermission: () => 'owner' }) },
-    '@/stores/auth': { useAuthStore: () => ({ hasRole: () => true }) },
+    '@/stores/organization': { useOrganizationStore: () => ({ sharedKnowledgeBases: [], getKBPermission: () => '', canEditKB: () => false, canManageKB: () => false }) },
+    '@/stores/auth': { useAuthStore: () => ({ hasRole: (minimum: string) => role === 'admin' || minimum === 'viewer' || minimum === role }) },
     '@/stores/chatResources': { useChatResourcesStore: () => ({
       fetchKnowledgeBaseById, rawKnowledgeBases: [], async ensureKnowledgeBases() {},
     }) },
@@ -57,6 +57,35 @@ async function setup(t: TestContext, translate = (key: string, _params?: unknown
     settleDeletion: () => settle(),
   }
 }
+
+test('department editors can edit and delete documents while only department KB admins can manage KB settings', async t => {
+  const { vm } = await setup(t, undefined, 'contributor')
+  vm.kbInfo = { id: 'kb', creator_id: 'another-user', department_permission: 'editor' }
+  assert.equal(vm.canDeleteKnowledge, true)
+  assert.equal(vm.canUpload, true)
+  assert.equal(vm.canMutateKnowledge, true)
+  assert.equal(vm.canManage, false)
+
+  vm.kbInfo.department_permission = 'admin'
+  assert.equal(vm.canManage, true)
+  assert.equal(vm.canMutateKnowledge, true)
+
+  vm.kbInfo.department_permission = 'viewer'
+  assert.equal(vm.canDeleteKnowledge, false)
+  assert.equal(vm.canUpload, false)
+  assert.equal(vm.canMutateKnowledge, false)
+  assert.equal(vm.canManage, false)
+  const submit = t.mock.fn()
+  await vm.deleteKnowledgeDocuments(['doc'], submit, false)
+  assert.equal(submit.mock.callCount(), 0)
+})
+
+test('a workspace viewer cannot delete or create folders under an editor grant', async t => {
+  const { vm } = await setup(t, undefined, 'viewer')
+  vm.kbInfo = { id: 'kb', department_permission: 'editor' }
+  assert.equal(vm.canDeleteKnowledge, false)
+  assert.equal(vm.canUpload, false)
+})
 
 test('batch assistant actions include only explicitly selected IDs and disable single-document comparison', async t => {
   const f = await setup(t, (key, params) => JSON.stringify({ key, params }))

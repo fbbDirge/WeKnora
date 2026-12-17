@@ -35,6 +35,9 @@ func WithKBTransfer(
 	create bool,
 ) (context.Context, error) {
 	caller := types.CallerFromContext(ctx)
+	if create && types.DepartmentKBRestricted(ctx) {
+		return ctx, ErrForbidden
+	}
 	if taskID == "" {
 		return ctx, ErrForbidden
 	}
@@ -169,7 +172,7 @@ func transferAPIScope(
 	if !create {
 		ids = append(ids, targetID)
 	}
-	if err := types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, ids...); err != nil {
+	if err := types.AuthorizeKnowledgeBaseIDs(ctx, ids...); err != nil {
 		return err
 	}
 	capability := types.APIKeyCapabilityManageKnowledgeBases

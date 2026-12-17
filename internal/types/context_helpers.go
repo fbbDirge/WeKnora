@@ -186,9 +186,8 @@ func (i TaskInitiator) Apply(ctx context.Context) context.Context {
 }
 
 // IsSyntheticUserID reports whether id refers to the synthetic system
-// user that the X-API-Key auth path attaches to each tenant
-// (User.ID = "system-<tenantID>"). These users have no real human
-// behind them and no tenant_members row, so RBAC ownership matching
+// user attached by X-API-Key auth ("system-<numeric ID>"). These users have no user record
+// and no tenant_members row, so RBAC ownership matching
 // against them is never meaningful — service-layer code that records
 // "the creator" should skip storing this ID and treat the resource as
 // tenant-owned instead.

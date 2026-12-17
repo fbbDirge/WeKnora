@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { after, test } from 'node:test'
 
 import { WeknoraApiError, WeknoraClient } from '../dist/client.js'
@@ -30,6 +31,100 @@ test('a rejected credential surfaces the status and the server reason', async ()
     assert.match(error.message, /HTTP 401: invalid api key/)
     return true
   })
+})
+
+test('upload sends the original bytes and filename in one authenticated multipart write', async () => {
+  const { mock, client } = await harness(
+    { apiKey: 'editor-key', tenantId: 'tenant-1' }, { apiKey: 'editor-key', forbidPublicResourceUrls: true },
+  )
+  const bytes = Buffer.from([0, 255, 13, 10, 128])
+  const doc = await client.uploadFile('kb-product', new Blob([bytes]), '编辑稿.pdf', never)
+  assert.equal(doc.id, 'doc-uploaded')
+  assert.equal(doc.file_name, '编辑稿.pdf')
+  assert.equal(doc.knowledge_base_id, 'kb-product')
+  assert.equal(doc.parse_status, 'pending')
+  assert.equal(mock.requests.length, 1)
+  const [request] = mock.requests
+  assert.equal(request.method, 'POST')
+  assert.equal(request.path, '/api/v1/knowledge-bases/kb-product/knowledge/file')
+  assert.deepEqual(request.query, {})
+  assert.match(request.headers['content-type'], /^multipart\/form-data; boundary=/)
+  assert.equal(request.headers['x-api-key'], 'editor-key')
+  assert.equal(request.headers['x-tenant-id'], 'tenant-1')
+  assert.deepEqual(request.body, { file: { name: '编辑稿.pdf', bytes }, channel: 'api' })
+})
+
+test('upload propagates upstream refusals and duplicate conflicts without retrying or exposing the key', async (t) => {
+  const config = resolveConfig({ baseUrl: 'http://example.invalid', apiKey: 'private-key' })
+  const client = new WeknoraClient(config)
+  for (const [status, payload, expected] of [
+    [401, { error: { message: 'invalid key private-key' } }, /invalid key \[redacted\]/],
+    [403, { error: { message: 'no permission for resource_urls=public' } }, /no permission/],
+    [409, { message: 'File already exists: x.md', code: 'duplicate_file', data: { id: 'existing' } }, /File already exists/],
+    [413, { message: 'too large' }, /too large/],
+    [500, { message: 'storage unavailable' }, /storage unavailable/],
+  ]) {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ success: false, ...payload }, { status }))
+    await assert.rejects(client.uploadFile('kb', new Blob(['abc']), 'x.md'), error => {
+      assert.ok(error instanceof WeknoraApiError)
+      assert.equal(error.status, status)
+      assert.match(error.message, expected)
+      assert.doesNotMatch(error.message, /private-key/)
+      return true
+    })
+    assert.equal(fetch.mock.callCount(), 1)
+    fetch.mock.restore()
+  }
+})
+
+test('upload requires explicit success and a document ID', async (t) => {
+  const client = new WeknoraClient(resolveConfig({ baseUrl: 'http://example.invalid' }))
+  for (const [body, expected] of [
+    ['not JSON', /non-JSON/],
+    ['{"success":true,"data":{}}', /document ID/],
+    ['{"data":{"id":"fake"}}', /document ID/],
+    ['{"success":false,"message":"rejected"}', /rejected/],
+  ]) {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(body))
+    await assert.rejects(client.uploadFile('kb', new Blob(['abc']), 'x.md'), expected)
+    fetch.mock.restore()
+  }
+})
+
+test('requests with a configured key stop at the configured API, including file uploads and chat', async t => {
+  const paths = []
+  const server = createServer((request, response) => {
+    paths.push(request.url)
+    if (request.url === '/other') response.writeHead(200)
+    else response.writeHead(307, { Location: '/other' })
+    response.end()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const client = new WeknoraClient(resolveConfig({ baseUrl: `http://127.0.0.1:${server.address().port}`, apiKey: 'key' }))
+  await assert.rejects(client.uploadFile('kb', new Blob(['abc']), 'x.md'), { name: 'WeknoraApiError', status: 307 })
+  await assert.rejects(client.listKnowledgeBases(never), { name: 'WeknoraApiError', status: 307 })
+  await assert.rejects(client.ask({ sessionId: 'current', query: 'test', knowledgeBaseIds: [], webSearch: false }, never),
+    { name: 'WeknoraApiError', status: 307 })
+  assert.deepEqual(paths.map(path => path.split('?')[0]), [
+    '/api/v1/knowledge-bases/kb/knowledge/file', '/api/v1/knowledge-bases', '/api/v1/knowledge-chat/current',
+  ])
+})
+
+test('upload observes caller cancellation and the configured deadline while waiting for the response', async t => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    response.write('{"success":')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    server.closeAllConnections()
+    return new Promise(resolve => server.close(resolve))
+  })
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+  const client = new WeknoraClient(resolveConfig({ baseUrl, requestTimeoutMs: 100 }))
+  await assert.rejects(client.uploadFile('kb', new Blob(['abc']), 'x.md'), /timed out/)
+  await assert.rejects(client.uploadFile('kb', new Blob(['abc']), 'x.md', AbortSignal.abort()), /cancelled/)
 })
 
 test('search posts the documented body and returns ranked hits', async () => {

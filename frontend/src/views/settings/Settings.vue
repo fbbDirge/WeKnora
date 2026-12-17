@@ -198,6 +198,10 @@
           <TenantMembers />
         </div>
 
+        <div v-if="currentSection === 'permissions' && authStore.effectiveTenantId" class="section">
+          <PermissionGroups :key="authStore.effectiveTenantId" :tenant-id="authStore.effectiveTenantId" />
+        </div>
+
         <!-- 发布集成 -->
         <div v-if="isIntegrationSection(currentSection)" class="section">
           <IntegrationSettingsSection :tab="integrationTabFromSection(currentSection)" />
@@ -241,6 +245,7 @@ import StorageBackendSettings from './StorageBackendSettings.vue'
 import SandboxSettings from './SandboxSettings.vue'
 import WeKnoraCloudSettings from './WeKnoraCloudSettings.vue'
 import TenantMembers from './TenantMembers.vue'
+import PermissionGroups from './PermissionGroups.vue'
 import SystemSettings from '@/views/system/SystemSettings.vue'
 import RuntimeQueues from '@/views/system/RuntimeQueues.vue'
 import PlatformAPIKeys from '@/views/system/PlatformAPIKeys.vue'
@@ -397,6 +402,7 @@ const navItems = computed(() => {
     { key: 'credentialvault', icon: 'lock-on', label: t('credentialVault.title') },
     { key: 'tenant', icon: 'user-circle', label: t('settings.tenantInfo') },
     { key: 'members', icon: 'usergroup', label: t('tenantMember.title') },
+    { key: 'permissions', icon: 'lock-on', label: t('permissionGroups.title') },
     ...integrationItems,
   ]
   // currentTenantRole 为空表示「membership 还没加载」—— 比起渲染整套
@@ -424,7 +430,7 @@ const navGroups = computed<NavGroup[]>(() => {
     {
       key: 'workspace',
       label: t('settings.navGroups.workspace'),
-      items: pickItems(['tenant', 'members', 'defaults', 'chathistory', 'memory']),
+      items: pickItems(['tenant', 'members', 'permissions', 'defaults', 'chathistory', 'memory']),
     },
     {
       key: 'models_runtime',

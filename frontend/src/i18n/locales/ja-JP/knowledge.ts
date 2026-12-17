@@ -115,6 +115,10 @@ export default {
     },
     tagEditDialogHeading: 'タグを編集',
     folderTree: {
+      create: '新しいフォルダ',
+      createSuccess: 'フォルダを作成しました',
+      createFailed: 'フォルダを作成できませんでした',
+      invalidName: 'フォルダ名を 1 つ入力し、区切り文字、末尾のドット、パスの長さを確認してください。',
       totalDocuments: '全 {count} 件',
       countHint: 'このフォルダ内 {direct} 件、サブフォルダを含めて {total} 件',
       filteredCount: '{count} 件一致',

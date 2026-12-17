@@ -1395,6 +1395,10 @@ export default {
     tagUpdateSuccess: '標籤已更新',
     tagEditDialogHeading: '編輯標籤',
     folderTree: {
+      create: '新增資料夾',
+      createSuccess: '已建立資料夾',
+      createFailed: '無法建立資料夾',
+      invalidName: '請使用單一資料夾名稱，並檢查分隔符號、結尾的點和路徑長度。',
       totalDocuments: '共 {count} 個文件',
       countHint: '當前目錄 {direct} 個文件，含子目錄共 {total} 個',
       filteredCount: '比對 {count} 個文件',

@@ -1,9 +1,11 @@
 /** The model-facing tools this plugin contributes to `ctx.tools`. */
 
-import type { ChunkRecord, DocumentRecord, SearchResult, WeknoraClient } from './client.ts'
+import { WeknoraClient, type ChunkRecord, type DocumentRecord, type SearchResult } from './client.ts'
 import type { ResolvedConfig } from './config.ts'
-import type { JsonSchemaNode, TextContentBlock, ToolDefinition } from './harness.ts'
+import type { JsonSchemaNode, TextContentBlock, ToolDefinition, ToolRunContext, ToolServices } from './harness.ts'
 import { clip, describeScope, formatScore } from './render.ts'
+import { readUploadAttachment } from './upload-attachment.ts'
+import { readWorkspaceUpload } from './upload-workspace.ts'
 
 /** A retrieval hit projected onto the fields the model and follow-up calls need. */
 interface SearchHit {
@@ -51,6 +53,13 @@ interface DocumentValue {
   content: string
 }
 
+interface UploadValue {
+  knowledge_id: string
+  knowledge_base_id: string
+  file_name: string
+  parse_status: string
+}
+
 interface AskValue {
   answer: string
   session_id: string
@@ -68,12 +77,16 @@ function argRecord(args: unknown): Record<string, unknown> {
   return typeof args === 'object' && args !== null && !Array.isArray(args) ? args as Record<string, unknown> : {}
 }
 
-function requiredString(args: unknown, field: string, toolName: string): string {
+function nonBlankString(args: unknown, field: string, toolName: string): string {
   const value = argRecord(args)[field]
   if (typeof value !== 'string' || value.trim() === '') {
     throw new Error(`${toolName}: "${field}" is required and must be a non-empty string`)
   }
-  return value.trim()
+  return value
+}
+
+function requiredString(args: unknown, field: string, toolName: string): string {
+  return nonBlankString(args, field, toolName).trim()
 }
 
 function optionalStringArg(args: unknown, field: string): string | undefined {
@@ -152,35 +165,43 @@ function projectNamedDocuments(
   return out
 }
 
-/** Assemble the four tool definitions for one configured deployment. */
-export function createTools(client: WeknoraClient, config: ResolvedConfig): ToolDefinition[] {
+/** Assemble the enabled tool definitions for one configured deployment. */
+export function createTools(sharedClient: WeknoraClient | undefined, config: ResolvedConfig, ctx: ToolServices = {}): ToolDefinition[] {
   const name = (suffix: string): string => `${config.toolPrefix}_${suffix}`
+  const enterprise = config.authMode === 'enterprise-session'
   const scopeNote = config.knowledgeBaseIds.length > 0
-    ? ` Searches knowledge base(s) ${config.knowledgeBaseIds.join(', ')} unless you name others.`
+    ? enterprise
+      ? ' Searches the configured knowledge bases visible to the current user unless you name others.'
+      : ` Searches knowledge base(s) ${config.knowledgeBaseIds.join(', ')} unless you name others.`
     : ' Searches every knowledge base this credential can see unless you narrow it with knowledge_base_ids.'
 
-  // An unscoped call reaches WeKnora as a refusal on the retrieval route and as
-  // an answer grounded in nothing on the RAG route, so an unconfigured
-  // deployment resolves the full visible set once and reuses it. Making the
-  // model pick a scope first is worse: knowledge bases are often named too
-  // poorly to choose between, and fanning out across them is cheap while they
-  // share a vector store.
-  let everyId: Promise<string[]> | undefined
-  const allKnowledgeBaseIds = async (signal: AbortSignal): Promise<string[]> => {
-    everyId ??= client.listKnowledgeBases(signal).then(
-      bases => bases.map(kb => typeof kb.id === 'string' ? kb.id : '').filter(id => id !== ''),
-      (error: unknown) => {
-        everyId = undefined
-        throw error
-      },
-    )
-    return await everyId
+  const beginExecution = async (exec: ToolRunContext) => {
+    const client = enterprise ? await WeknoraClient.forEnterprise(config, ctx, exec) : sharedClient
+    if (!client) throw new Error('WeKnora API key client is unavailable.')
+    return { client, signal: enterprise ? client.executionSignal(exec.signal) : exec.signal }
   }
-  const resolveScope = async (requested: string[], knowledgeIds: string[], signal: AbortSignal): Promise<string[]> => {
+
+  // A static API key can reuse its visible set. A fresh enterprise authorization
+  // may represent another user or changed department grants, even for the same agent.
+  let sharedIds: Promise<string[]> | undefined
+  const resolveScope = async (
+    client: WeknoraClient, requested: string[], knowledgeIds: string[], signal: AbortSignal,
+  ): Promise<string[]> => {
     if (requested.length > 0) return requested
-    if (config.knowledgeBaseIds.length > 0) return config.knowledgeBaseIds
+    const defaults = config.knowledgeBaseIds
+    if (!enterprise && defaults.length > 0) return defaults
     if (knowledgeIds.length > 0) return []
-    return await allKnowledgeBaseIds(signal)
+    const listIds = async (): Promise<string[]> =>
+      (await client.listKnowledgeBases(signal)).flatMap(kb => typeof kb.id === 'string' && kb.id ? [kb.id] : [])
+    if (enterprise) {
+      const visible = await listIds()
+      return defaults.length ? visible.filter(id => defaults.includes(id)) : visible
+    }
+    sharedIds ??= listIds().catch((error: unknown) => {
+      sharedIds = undefined
+      throw error
+    })
+    return sharedIds
   }
 
   const definitions: ToolDefinition[] = []
@@ -227,7 +248,8 @@ export function createTools(client: WeknoraClient, config: ResolvedConfig): Tool
         },
       },
       async execute(_args, exec): Promise<KnowledgeBasesValue> {
-        const bases = await client.listKnowledgeBases(exec.signal)
+        const { client, signal } = await beginExecution(exec)
+        const bases = await client.listKnowledgeBases(signal)
         return {
           count: bases.length,
           knowledge_bases: bases.map(kb => ({
@@ -327,26 +349,27 @@ export function createTools(client: WeknoraClient, config: ResolvedConfig): Tool
         },
       },
       async execute(args, exec): Promise<SearchValue> {
+        const { client, signal } = await beginExecution(exec)
         const toolName = name('search')
         const query = requiredString(args, 'query', toolName)
         const knowledgeIds = stringArrayArg(args, 'knowledge_ids')
         const knowledgeBaseIds = await resolveScope(
-          stringArrayArg(args, 'knowledge_base_ids'),
+          client, stringArrayArg(args, 'knowledge_base_ids'),
           knowledgeIds,
-          exec.signal,
+          signal,
         )
         // Fail here rather than let WeKnora answer 400: the model can act on a
         // message naming the argument to supply, not on a transport error.
         if (knowledgeBaseIds.length === 0 && knowledgeIds.length === 0) {
           throw new Error(`${toolName}: this WeKnora credential can see no knowledge base, so there is `
-            + 'nothing to search. Check the deployment\'s API key scope.')
+            + 'nothing to search. Check the WeKnora permissions for this credential.')
         }
         const limit = boundedIntArg(args, 'max_results', config.maxResults, config.maxResults)
         const [hits, named] = await Promise.all([
-          client.search({ query, knowledgeBaseIds, knowledgeIds }, exec.signal),
+          client.search({ query, knowledgeBaseIds, knowledgeIds }, signal),
           // By-name matching is an enrichment, and older WeKnora builds may not
           // route it. Losing it must not cost the model its passages.
-          client.findDocuments({ keyword: query, limit }, exec.signal).catch(() => []),
+          client.findDocuments({ keyword: query, limit }, signal).catch(() => []),
         ])
         const results = hits.slice(0, limit).map((hit, index) => projectHit(hit, index + 1, config.maxChunkChars))
         return {
@@ -415,18 +438,19 @@ export function createTools(client: WeknoraClient, config: ResolvedConfig): Tool
         },
       },
       async execute(args, exec): Promise<DocumentValue> {
+        const { client, signal } = await beginExecution(exec)
         const toolName = name('read_document')
         const knowledgeId = requiredString(args, 'knowledge_id', toolName)
         const page = boundedIntArg(args, 'page', 1, 10_000)
         const pageSize = boundedIntArg(args, 'page_size', 20, 100)
         const [result, metadata] = await Promise.all([
-          client.listChunks({ knowledgeId, page, pageSize }, exec.signal),
+          client.listChunks({ knowledgeId, page, pageSize }, signal),
           // Only page 1 is worth the extra call and the summary's tokens: by
           // page 2 the model has already seen what this document is. Metadata
           // is context, not the payload, so a deployment that cannot serve it
           // must still hand over the text.
           page === 1
-            ? client.getDocument(knowledgeId, exec.signal).catch(() => ({}) as DocumentRecord)
+            ? client.getDocument(knowledgeId, signal).catch(() => ({}) as DocumentRecord)
             : Promise.resolve({} as DocumentRecord),
         ])
         const ordered = [...result.chunks].sort(orderByChunkIndex)
@@ -516,6 +540,7 @@ export function createTools(client: WeknoraClient, config: ResolvedConfig): Tool
         },
       },
       async execute(args, exec): Promise<AskValue> {
+        const { client, signal } = await beginExecution(exec)
         const toolName = name('ask')
         const query = requiredString(args, 'query', toolName)
         const requested = stringArrayArg(args, 'knowledge_base_ids')
@@ -524,17 +549,18 @@ export function createTools(client: WeknoraClient, config: ResolvedConfig): Tool
         // KBSelectionMode, and ids sent here would override that as an explicit
         // mention. The RAG pipeline has no such default: it retrieves only what
         // the request names, and answers from nothing when it names nothing.
-        const knowledgeBaseIds = agentId === undefined
-          ? await resolveScope(requested, [], exec.signal)
+        const useDefaultScope = agentId === undefined || (enterprise && config.knowledgeBaseIds.length > 0)
+        const knowledgeBaseIds = useDefaultScope
+          ? await resolveScope(client, requested, [], signal)
           : requested.length > 0 ? requested : config.knowledgeBaseIds
-        if (agentId === undefined && knowledgeBaseIds.length === 0) {
+        if (useDefaultScope && knowledgeBaseIds.length === 0) {
           throw new Error(`${toolName}: this WeKnora credential can see no knowledge base, so there is `
-            + 'nothing to answer from. Check the deployment\'s API key scope.')
+            + 'nothing to answer from. Check the WeKnora permissions for this credential.')
         }
         const webSearch = argRecord(args)['web_search'] === true
         const sessionId = optionalStringArg(args, 'session_id')
-          ?? await client.createSession(`dsh: ${clip(query, 60).text}`, exec.signal)
-        const streamed = await client.ask({ sessionId, query, knowledgeBaseIds, agentId, webSearch }, exec.signal)
+          ?? await client.createSession(`dsh: ${clip(query, 60).text}`, signal)
+        const streamed = await client.ask({ sessionId, query, knowledgeBaseIds, agentId, webSearch }, signal)
         return {
           answer: streamed.answer.trim(),
           session_id: streamed.sessionId,
@@ -546,6 +572,76 @@ export function createTools(client: WeknoraClient, config: ResolvedConfig): Tool
             chunk_index: typeof reference.chunk_index === 'number' ? reference.chunk_index : -1,
             content: clip(typeof reference.content === 'string' ? reference.content : '', config.maxChunkChars).text,
           })),
+        }
+      },
+    })
+  }
+
+  if (config.tools.upload) {
+    const toolName = name('upload')
+    const defaultKb = config.knowledgeBaseIds.length === 1 ? config.knowledgeBaseIds[0] : undefined
+    definitions.push({
+      name: toolName,
+      description: 'Upload a file to a WeKnora knowledge base when the user requests it. This creates a knowledge document on the server. '
+        + 'Supply exactly one source: the name of a file attached by the user in this chat, or a workspace-relative file path. '
+        + (defaultKb ? (enterprise ? 'Omitting kb_id uses the configured destination.' : `Omitting kb_id uploads to ${defaultKb}.`) : `Supply kb_id; ${name('list_knowledge_bases')} lists the available ids.`),
+      parameters: {
+        type: 'object',
+        properties: {
+          kb_id: { type: 'string', description: 'Destination WeKnora knowledge-base id.' },
+          file_path: { type: 'string', description: 'Path to a regular file relative to the current DSH workspace. Use instead of attachment_name.' },
+          attachment_name: { type: 'string', description: 'Exact filename of a file the user attached to this chat. Use instead of file_path.' },
+        },
+        required: defaultKb ? [] : ['kb_id'],
+        additionalProperties: false,
+      },
+      timeoutMs: config.requestTimeoutMs,
+      isConcurrencySafe: () => false,
+      presentCall(args) {
+        const input = argRecord(args)
+        const file = input.attachment_name ?? input.file_path
+        const source = typeof file === 'string' ? file : 'file'
+        const destination = optionalStringArg(args, 'kb_id') ?? (enterprise ? undefined : defaultKb) ?? 'knowledge base'
+        return { card: 'generic', kind: 'edit', title: `Upload ${source} to WeKnora (${destination})` }
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            knowledge_id: { type: 'string' }, knowledge_base_id: { type: 'string' },
+            file_name: { type: 'string' }, parse_status: { type: 'string' },
+          },
+          required: ['knowledge_id', 'knowledge_base_id', 'file_name', 'parse_status'],
+          additionalProperties: false,
+        },
+        render(_args, value) {
+          const result = value as UploadValue
+          return text(`WeKnora accepted ${result.file_name} in knowledge base ${result.knowledge_base_id} (knowledge_id: ${result.knowledge_id}). `
+            + `Parsing runs in the background. Reported parse status: ${result.parse_status}.`)
+        },
+      },
+      async execute(args, exec): Promise<UploadValue> {
+        const { client, signal } = await beginExecution(exec)
+        const input = argRecord(args)
+        const kbId = input.kb_id === undefined && defaultKb ? defaultKb : requiredString(args, 'kb_id', toolName)
+        if ((input.file_path !== undefined) === (input.attachment_name !== undefined)) {
+          throw new Error(`${toolName}: provide exactly one of file_path or attachment_name.`)
+        }
+        if (enterprise && input.kb_id === undefined && !(await resolveScope(client, [], [], signal)).includes(kbId)) {
+          throw new Error(`${toolName}: the configured upload destination is not available to this user.`)
+        }
+        const fileExec = exec.agent ? { agent: exec.agent, signal } : { signal }
+        const { blob, filename } = input.attachment_name !== undefined
+          ? await readUploadAttachment({ attachments: exec.agent?.ctx?.get?.('attachments') ?? ctx.get?.('attachments') },
+            fileExec, nonBlankString(args, 'attachment_name', toolName), config.maxUploadBytes)
+          : await readWorkspaceUpload(ctx, fileExec, nonBlankString(args, 'file_path', toolName), config.maxUploadBytes)
+        signal.throwIfAborted()
+        const document = await client.uploadFile(kbId, blob, filename, signal)
+        return {
+          knowledge_id: document.id,
+          knowledge_base_id: document.knowledge_base_id || kbId,
+          file_name: document.file_name || filename,
+          parse_status: document.parse_status || 'unknown',
         }
       },
     })

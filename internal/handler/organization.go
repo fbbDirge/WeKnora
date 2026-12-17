@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -227,9 +228,10 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 		directIDs := directKBIDsByOrg[oid]
 		directSet := make(map[string]bool)
 		for _, id := range directIDs {
-			directSet[id] = true
+			if requestMaySeeKB(ctx, id) {
+				directSet[id] = true
+			}
 		}
-		count := len(directIDs)
 		for _, item := range agentListByOrg[oid] {
 			if item.Agent == nil {
 				continue
@@ -270,13 +272,12 @@ func (h *OrganizationHandler) buildResourceCountsByOrg(ctx context.Context, orgs
 				}
 			}
 			for _, kbID := range kbIDs {
-				if kbID != "" && !directSet[kbID] {
+				if kbID != "" && requestMaySeeKB(ctx, kbID) {
 					directSet[kbID] = true
-					count++
 				}
 			}
 		}
-		byOrgKB[oid] = count
+		byOrgKB[oid] = len(directSet)
 	}
 	byOrgAgent := make(map[string]int)
 	for _, o := range orgs {
@@ -1064,7 +1065,7 @@ func (h *OrganizationHandler) ShareKnowledgeBase(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	kbID := c.Param("id")
-	userID := c.GetString(types.UserIDContextKey.String())
+	userID := middleware.KBAccessRequest(c).Caller.UserID
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 
 	var req types.ShareKnowledgeBaseRequest
@@ -1167,7 +1168,7 @@ func (h *OrganizationHandler) UpdateSharePermission(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	shareID := c.Param("share_id")
-	userID := c.GetString(types.UserIDContextKey.String())
+	userID := middleware.KBAccessRequest(c).Caller.UserID
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 
 	var req types.UpdateSharePermissionRequest
@@ -1191,10 +1192,10 @@ func (h *OrganizationHandler) UpdateSharePermission(c *gin.Context) {
 	})
 }
 
-// apiKeyMaySeeKB keeps a KB-restricted API key's listings inside its
+// requestMaySeeKB keeps a KB-restricted API key's listings inside its
 // allow-list; organization views would otherwise name every shared KB.
-func apiKeyMaySeeKB(ctx context.Context, kbID string) bool {
-	return types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, kbID) == nil
+func requestMaySeeKB(ctx context.Context, kbID string) bool {
+	return types.AuthorizeKnowledgeBaseIDs(ctx, kbID) == nil
 }
 
 // kbShareOnPath binds share_id to the route's :id. The route's ownership guard
@@ -1243,7 +1244,7 @@ func (h *OrganizationHandler) RemoveShare(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	shareID := c.Param("share_id")
-	userID := c.GetString(types.UserIDContextKey.String())
+	userID := middleware.KBAccessRequest(c).Caller.UserID
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	if !h.kbShareOnPath(c, shareID) {
 		return
@@ -1293,7 +1294,7 @@ func (h *OrganizationHandler) ListOrgShares(c *gin.Context) {
 
 	response := make([]types.KnowledgeBaseShareResponse, 0, len(shares))
 	for _, s := range shares {
-		if !apiKeyMaySeeKB(ctx, s.KnowledgeBaseID) {
+		if !requestMaySeeKB(ctx, s.KnowledgeBaseID) {
 			continue
 		}
 		// Effective permission for current user = min(share permission, my role in org)
@@ -1371,7 +1372,7 @@ func (h *OrganizationHandler) ListSharedKnowledgeBases(c *gin.Context) {
 	// metadata (share_id, organization_id, etc.) is preserved as-is.
 	rows := make([]map[string]interface{}, 0, len(sharedKBs))
 	for _, info := range sharedKBs {
-		if info.KnowledgeBase != nil && !apiKeyMaySeeKB(ctx, info.KnowledgeBase.ID) {
+		if info.KnowledgeBase != nil && !requestMaySeeKB(ctx, info.KnowledgeBase.ID) {
 			continue
 		}
 		rows = append(rows, sharedKBRow(info, nil))
@@ -1388,7 +1389,7 @@ func (h *OrganizationHandler) ListSharedKnowledgeBases(c *gin.Context) {
 func (h *OrganizationHandler) ShareAgent(c *gin.Context) {
 	ctx := c.Request.Context()
 	agentID := c.Param("id")
-	userID := c.GetString(types.UserIDContextKey.String())
+	userID := middleware.KBAccessRequest(c).Caller.UserID
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 
 	var req types.ShareKnowledgeBaseRequest
@@ -1477,7 +1478,7 @@ func (h *OrganizationHandler) ListAgentShares(c *gin.Context) {
 func (h *OrganizationHandler) RemoveAgentShare(c *gin.Context) {
 	ctx := c.Request.Context()
 	shareID := c.Param("share_id")
-	userID := c.GetString(types.UserIDContextKey.String())
+	userID := middleware.KBAccessRequest(c).Caller.UserID
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	if !h.agentShareOnPath(c, shareID) {
 		return
@@ -1540,7 +1541,7 @@ func (h *OrganizationHandler) ListOrgAgentShares(c *gin.Context) {
 			if cfg.KBSelectionMode != "" {
 				resp.ScopeKB = cfg.KBSelectionMode
 				if cfg.KBSelectionMode == "selected" && len(cfg.KnowledgeBases) > 0 {
-					resp.ScopeKBCount = len(cfg.KnowledgeBases)
+					resp.ScopeKBCount = len(types.VisibleAgentKnowledgeScope(ctx, s.Agent).Config.KnowledgeBases)
 				}
 			} else {
 				resp.ScopeKB = "none"
@@ -1598,6 +1599,13 @@ func (h *OrganizationHandler) listSpaceKnowledgeBasesInOrganization(ctx context.
 		return nil, err
 	}
 
+	visible := directList[:0]
+	for _, item := range directList {
+		if item != nil && item.KnowledgeBase != nil && requestMaySeeKB(ctx, item.KnowledgeBase.ID) {
+			visible = append(visible, item)
+		}
+	}
+	directList = visible
 	directKbIDs := make(map[string]bool)
 	for _, item := range directList {
 		if item.KnowledgeBase != nil && item.KnowledgeBase.ID != "" {
@@ -1751,7 +1759,7 @@ func (h *OrganizationHandler) ListOrganizationSharedKnowledgeBases(c *gin.Contex
 	// ("share endpoints never leak vector-store metadata").
 	rows := make([]map[string]interface{}, 0, len(list))
 	for _, item := range list {
-		if item.KnowledgeBase != nil && !apiKeyMaySeeKB(ctx, item.KnowledgeBase.ID) {
+		if item.KnowledgeBase != nil && !requestMaySeeKB(ctx, item.KnowledgeBase.ID) {
 			continue
 		}
 		extras := map[string]interface{}{"is_mine": item.IsMine}

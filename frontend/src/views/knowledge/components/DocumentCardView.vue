@@ -43,6 +43,7 @@ const props = defineProps<{
   selectedIds: Set<string>;
   batchMode: boolean;
   canEdit: boolean;
+  canDelete: boolean;
   canDownload: boolean;
   canMutateKnowledge: boolean;
   traceAvailableById: Record<string, boolean>;
@@ -382,7 +383,7 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
           </div>
           <button type="button" class="card-content-title" :title="item.file_name"
             @click.stop="onCardClick(item)">{{ item.file_name }}</button>
-          <div v-if="(canEdit || canDownload) && batchMode" class="card-nav-check" @click.stop>
+          <div v-if="(canEdit || canDelete || canDownload) && batchMode" class="card-nav-check" @click.stop>
             <t-checkbox
               class="card-select-checkbox"
               size="small"
@@ -393,7 +394,7 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
             />
           </div>
           <t-popup
-            v-else-if="canEdit"
+            v-else-if="canEdit || canDelete"
             :visible="activeMenuIndex === index"
             overlayClassName="card-more"
             :on-visible-change="(v: boolean) => onMenuVisibleChange(v, item, index)"
@@ -425,12 +426,13 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
 
               <!-- Normal menu -->
               <div v-else-if="moveMenuMode === 'normal'" class="card-menu">
-                <button type="button" class="card-menu-item card-tag-menu-action" @click.stop="editTags(item)">
+                <button v-if="canEdit" type="button" class="card-menu-item card-tag-menu-action" @click.stop="editTags(item)">
                   <t-icon class="icon" name="tag" />
                   <span>{{ t('knowledgeBase.tagEditDialogHeading') }}</span>
                 </button>
                 <DocumentActionMenu
                   :item="item"
+                  :can-edit="canEdit" :can-delete="canDelete"
                   :can-download="canDownload"
                   :can-mutate-knowledge="canMutateKnowledge"
                   :trace-visible="isTraceMenuVisible(item)"
@@ -603,7 +605,7 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
               <button v-if="item.tags.length > 1" type="button" class="card-tag-overflow" :disabled="!canEdit"
                 :title="item.tags.slice(1).map(tag => tag.name).join('、')">+{{ item.tags.length - 1 }}</button>
             </template>
-            <button v-else-if="canEdit" type="button" class="card-tag-add">
+            <button v-else-if="canEdit || canDelete" type="button" class="card-tag-add">
               <t-icon name="add" size="12px" />{{ t('knowledgeBase.tagAddAction') }}
             </button>
           </div>

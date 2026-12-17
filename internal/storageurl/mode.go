@@ -40,7 +40,7 @@ const (
 // its credentials must not receive anonymous, time-limited file URLs. Callers
 // map it to 403 rather than 400: the request is well-formed, the scope is not.
 var ErrPublicModeForbidden = errors.New(
-	"resource_urls=public is not available for a knowledge-base-restricted API key")
+	"resource_urls=public is not available with knowledge-base restrictions")
 
 // forcedHandleKey marks a request that must never receive public URLs, whatever
 // the query parameter or the deployment default says.
@@ -133,7 +133,8 @@ func DefaultMode(ctx context.Context) Mode {
 //     so handing it anonymous file URLs would widen its scope from "chunk text"
 //     to "file bytes" through the back door.
 func ResolveMode(ctx context.Context, queryValue string) (Mode, error) {
-	if HandleModeForced(ctx) {
+	departmentRestricted := types.DepartmentKBRestricted(ctx)
+	if HandleModeForced(ctx) || (departmentRestricted && strings.TrimSpace(queryValue) == "") {
 		return ModeHandle, nil
 	}
 	mode, err := requestedMode(ctx, queryValue)
@@ -141,7 +142,7 @@ func ResolveMode(ctx context.Context, queryValue string) (Mode, error) {
 		return ModeHandle, err
 	}
 	if mode == ModePublic {
-		if scope, ok := types.TenantAPIKeyScopeFromContext(ctx); ok && scope.IsKnowledgeBaseRestricted() {
+		if _, restricted := types.KnowledgeBaseScopeIDs(ctx); restricted {
 			return ModeHandle, ErrPublicModeForbidden
 		}
 	}

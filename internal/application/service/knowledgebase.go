@@ -143,15 +143,8 @@ func (s *knowledgeBaseService) CreateKnowledgeBase(ctx context.Context,
 	kb.CreatedAt = time.Now()
 	kb.TenantID = types.MustTenantIDFromContext(ctx)
 	kb.UpdatedAt = time.Now()
-	// Record the creator so RBAC's RequireOwnershipOrRole can let
-	// Contributors edit their own KBs without granting them tenant-wide
-	// edit rights. The X-API-Key auth path attaches a synthetic
-	// `system-<tenantID>` user; we deliberately skip those so the KB
-	// stays tenant-owned (CreatorID == ""), which matches the original
-	// API-key semantics (any human Admin can manage it) and prevents a
-	// later "list KBs by creator" feature from surfacing rows nobody can
-	// re-attribute.
-	if uid, ok := types.UserIDFromContext(ctx); ok && !types.IsSyntheticUserID(uid) {
+	// The member authorizing creation owns the KB, including when using a bound key.
+	if uid := types.CallerFromContext(ctx).UserID; uid != "" && !types.IsSyntheticUserID(uid) {
 		kb.CreatorID = uid
 	}
 	kb.EnsureDefaults()
@@ -1516,11 +1509,16 @@ func (s *knowledgeBaseService) CopyKnowledgeBase(ctx context.Context,
 		// otherwise a Contributor copying someone else's KB would still
 		// not be able to edit the result. Skip synthetic API-key users
 		// (see CreateKnowledgeBase for the same reasoning).
-		if uid, ok := types.UserIDFromContext(ctx); ok && !types.IsSyntheticUserID(uid) {
+		if uid := types.CallerFromContext(ctx).UserID; uid != "" && !types.IsSyntheticUserID(uid) {
 			targetKB.CreatorID = uid
 		}
 		targetKB.EnsureDefaults()
 		if err := s.repo.CreateKnowledgeBase(ctx, targetKB); err != nil {
+			return nil, nil, err
+		}
+	}
+	if sourceKB.Type == types.KnowledgeBaseTypeDocument {
+		if err := s.repo.CopyKnowledgeFolders(ctx, tenantID, sourceKB.ID, targetKB.ID); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -1560,7 +1558,7 @@ func (s *knowledgeBaseService) DuplicateKnowledgeBase(
 	targetKB.TenantID = tenantID
 	targetKB.Name = s.buildDuplicateKnowledgeBaseName(ctx, tenantID, sourceKB.Name)
 	targetKB.CreatorID = ""
-	if uid, ok := types.UserIDFromContext(ctx); ok && !types.IsSyntheticUserID(uid) {
+	if uid := types.CallerFromContext(ctx).UserID; uid != "" && !types.IsSyntheticUserID(uid) {
 		targetKB.CreatorID = uid
 	}
 	now := time.Now()

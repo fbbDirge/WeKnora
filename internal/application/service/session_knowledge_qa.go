@@ -471,6 +471,9 @@ func (s *sessionService) buildSearchTargets(
 		kbIDsToFetch = append(kbIDsToFetch, kbID)
 	}
 	kbIDsToFetch = uniqueNonEmptyStrings(kbIDsToFetch)
+	if err := types.AuthorizeKnowledgeBaseIDs(ctx, kbIDsToFetch...); err != nil {
+		return nil, err
+	}
 
 	kbByID := make(map[string]*types.KnowledgeBase)
 	if len(kbIDsToFetch) > 0 {

@@ -25,18 +25,18 @@ func kbReadPermissions(ctx context.Context, shares access.KBShareLookup) *access
 //
 // The caller must also be allowed to write KB content at all, as on the HTTP
 // write routes: Contributor+ (a tenant Viewer, and the IM, embed and MCP
-// endpoint principals that run as Viewer, stay read-only), or for a scoped API
-// key the ingest capability, as in access.RequireKBWrite. roleEnforced mirrors
+// endpoint principals that run as Viewer, stay read-only). API keys also need
+// the ingest capability, as in access.RequireKBWrite. roleEnforced mirrors
 // the RBAC rollout switch, under which role checks only log.
 func kbWritableIDs(
 	ctx context.Context, shares access.KBShareLookup, targets types.SearchTargets, roleEnforced bool,
 ) []string {
 	caller := types.CallerFromContext(ctx)
-	if scope, ok := types.TenantAPIKeyScopeFromContext(ctx); ok {
-		if !scope.FullAccess && !scope.HasCapability(types.APIKeyCapabilityIngest) {
-			return nil
-		}
-	} else if roleEnforced && !caller.Role.HasPermission(types.TenantRoleContributor) {
+	scope, apiKey := types.TenantAPIKeyScopeFromContext(ctx)
+	if apiKey && !scope.FullAccess && !scope.HasCapability(types.APIKeyCapabilityIngest) {
+		return nil
+	}
+	if (scope.BoundUserID != "" || (!apiKey && roleEnforced)) && !caller.Role.HasPermission(types.TenantRoleContributor) {
 		return nil
 	}
 	if caller.UserID == "" {
@@ -50,6 +50,9 @@ func kbWritableIDs(
 			continue
 		}
 		seen[target.KnowledgeBaseID] = true
+		if types.AuthorizeKnowledgeBaseIDs(ctx, target.KnowledgeBaseID) != nil {
+			continue
+		}
 		writable := caller.TenantID != 0 && target.TenantID == caller.TenantID
 		if !writable {
 			writable, _ = permissions.Check(target.KnowledgeBaseID, types.OrgRoleEditor)
@@ -91,6 +94,43 @@ func (s *knowledgeService) writableFAQKnowledgeBase(
 		ctx, err = withKBWriteTenantInfo(ctx, kb, s.tenantRepo)
 	}
 	return kb, ctx, err
+}
+
+// writableWikiKBIDs applies the department ceiling in both new and resumed
+// turns. Upload rights alone cannot authorize changes to another creator's wiki.
+func (s *sessionService) writableWikiKBIDs(ctx context.Context, targets types.SearchTargets) ([]string, error) {
+	roleEnforced := s.cfg != nil && s.cfg.Tenant.IsRBACEnforced()
+	ids := kbWritableIDs(ctx, s.kbShareService, targets, roleEnforced)
+	caller := types.CallerFromContext(ctx)
+	scope, _ := types.TenantAPIKeyScopeFromContext(ctx)
+	department := types.DepartmentKBRestricted(ctx)
+	checkOwner := scope.BoundUserID != "" && !caller.Role.HasPermission(types.TenantRoleAdmin)
+	if len(ids) == 0 || (!department && !checkOwner) {
+		return ids, nil
+	}
+	if caller.UserID == "" || !caller.Role.HasPermission(types.TenantRoleContributor) {
+		return nil, nil
+	}
+	bases, err := s.knowledgeBaseService.GetKnowledgeBasesByIDsOnly(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	writable := make([]string, 0, len(bases))
+	for _, kb := range bases {
+		if kb == nil {
+			continue
+		}
+		if permission, restricted := types.DepartmentKBPermission(ctx, kb.ID); restricted && !permission.HasPermission(types.OrgRoleEditor) {
+			continue
+		}
+		if kb.TenantID == caller.TenantID && kb.CreatorID == caller.UserID {
+			writable = append(writable, kb.ID)
+		} else if kb.TenantID != caller.TenantID && !department {
+			// kbWritableIDs already verified the cross-workspace Editor share.
+			writable = append(writable, kb.ID)
+		}
+	}
+	return writable, nil
 }
 
 // A shared KB mutation must also resolve models/index backends against its

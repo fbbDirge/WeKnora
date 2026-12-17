@@ -19,6 +19,10 @@ type stubKBRepoForModelDelete struct {
 	usageErr error
 }
 
+func (*stubKBRepoForModelDelete) CopyKnowledgeFolders(context.Context, uint64, string, string) error {
+	return nil
+}
+
 func (s *stubKBRepoForModelDelete) UpdateKnowledgeBaseGeneratedProfile(
 	context.Context, string, *types.KnowledgeBaseProfile,
 ) error {

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join, relative, resolve, sep } from 'node:path'
 
 import { WeknoraClient } from '../dist/client.js'
 import { resolveConfig } from '../dist/config.js'
@@ -41,13 +44,14 @@ test('every declared schema stays inside the supported subset', async () => {
   }
 })
 
-test('the default composition registers exactly the four documented tools', async () => {
+test('the default composition registers the documented tools', async () => {
   const { tools } = await toolset()
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
     'weknora_ask',
     'weknora_list_knowledge_bases',
     'weknora_read_document',
     'weknora_search',
+    'weknora_upload',
   ])
 })
 
@@ -328,7 +332,7 @@ test('apply registers into ctx.tools and honours the prefix and toggles', () => 
       },
     },
   }
-  apply(ctx, { baseUrl: 'https://kb.example.com', toolPrefix: 'kb', tools: { ask: false, readDocument: false } })
+  apply(ctx, { baseUrl: 'https://kb.example.com', toolPrefix: 'kb', tools: { ask: false, readDocument: false, upload: false } })
   assert.deepEqual(registered.sort(), ['kb_list_knowledge_bases', 'kb_search'])
 })
 
@@ -358,4 +362,120 @@ test('handle mode keeps internal resource handles instead of public URLs', async
   const { value } = await call(byName.get('weknora_search'), { query: '系统架构图' })
   const hit = value.results.find(result => result.knowledge_id === 'doc-architecture')
   assert.ok(hit.content.includes(`![系统架构](${ARCH_HANDLE})`))
+})
+
+/** Exercise the DSH filesystem capability with real files in a disposable workspace. */
+async function uploadFixture(t, options = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-weknora-upload-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const body = Buffer.from([37, 80, 68, 70, 0, 253])
+  const filename = '预算 2026.pdf'
+  await writeFile(join(root, filename), body)
+  const info = entry => ({
+    type: entry.isSymbolicLink() ? 'symlink' : entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other',
+    size: entry.size, version: String(entry.ctimeMs),
+  })
+  const fs = {
+    resolve: (path, opts) => realpath(resolve(opts.cwd ?? root, path)),
+    contains(parent, child) {
+      const path = relative(parent, child)
+      return path !== '..' && !path.startsWith('..' + sep)
+    },
+    async lstat(path, opts) { return info(await lstat(resolve(opts.cwd, path))) },
+    async stat(target) { return info(await stat(target)) },
+    async readBytes(target, signal, _max) { return readFile(target, { signal }) },
+  }
+  const cwd = { ensure: async () => root }
+  const services = { get: name => ({ fs, workingDirectory: cwd })[name] }
+  const requests = []
+  const client = {
+    async uploadFile(kbId, blob, filename, signal) {
+      requests.push({ kbId, bytes: new Uint8Array(await blob.arrayBuffer()), filename, signal })
+      return { id: 'doc-new', parse_status: 'pending' }
+    },
+  }
+  const config = resolveConfig(options)
+  const tool = createTools(client, config, services).find(t => t.name === 'weknora_upload')
+  const run = (args, context = { signal: never, agent: {} }) => tool.execute(args, context)
+  return { root, fs, filename, run, client, tool, requests, body }
+}
+
+test('upload sends the exact workspace bytes, defaults the single KB, and reports server-side parsing', async t => {
+  const { body, filename, run, tool, requests } = await uploadFixture(t, { knowledgeBaseIds: ['kb-default'] })
+  const result = await run({ file_path: './' + filename })
+  assert.deepEqual(result, { knowledge_id: 'doc-new', knowledge_base_id: 'kb-default', file_name: filename, parse_status: 'pending' })
+  assert.deepEqual(validate(tool.output.schema, result), [])
+  assert.match(tool.output.render({}, result)[0].text, /Parsing runs in the background.*pending/)
+  assert.equal(tool.isConcurrencySafe({}), false)
+  assert.equal(tool.presentCall({ file_path: filename }).kind, 'edit')
+  assert.deepEqual(requests[0], { kbId: 'kb-default', bytes: new Uint8Array(body), filename, signal: never })
+  await run({ file_path: filename, kb_id: 'kb-explicit' })
+  assert.equal(requests[1].kbId, 'kb-explicit')
+})
+
+test('upload asks for an explicit KB when the configured destination is ambiguous and for one file source', async t => {
+  for (const knowledgeBaseIds of [[], ['a', 'b']]) {
+    const { filename, requests, run } = await uploadFixture(t, { knowledgeBaseIds })
+    await assert.rejects(run({ file_path: filename }), /"kb_id" is required/)
+    for (const args of [{}, { file_path: filename, attachment_name: filename }]) {
+      await assert.rejects(run({ kb_id: 'b', ...args }), /exactly one/)
+    }
+    assert.deepEqual(requests, [])
+  }
+})
+
+test('upload selects the exact workspace filename even when a trimmed name also exists', async t => {
+  const { filename, requests, root, run } = await uploadFixture(t)
+  const selected = ' ' + filename
+  await writeFile(join(root, selected), 'selected document')
+  await run({ kb_id: 'kb-target', file_path: selected })
+  assert.equal(requests[0].filename, selected)
+  assert.equal(Buffer.from(requests[0].bytes).toString(), 'selected document')
+})
+
+test('upload refuses outside paths, symlinks, directories, oversize files, and a missing DSH session before sending', async t => {
+  const { filename, fs, requests, root, run } = await uploadFixture(t, { maxUploadBytes: 5 })
+  await symlink(tmpdir(), join(root, 'outside'), process.platform === 'win32' ? 'junction' : 'dir')
+  for (const path of ['../file', '/etc/passwd', 'C:/Windows/test', 'C:foo', '//server/share/a', '~/x', '.']) {
+    await assert.rejects(run({ kb_id: 'kb', file_path: path }), /file_path/)
+  }
+  await assert.rejects(run({ kb_id: 'kb', file_path: 'outside/' + basename(root) }), /symbolic link/)
+  await assert.rejects(run({ kb_id: 'kb', file_path: filename }), /5-byte upload limit/)
+  await assert.rejects(run({ kb_id: 'kb', file_path: filename }, { signal: never }), /active DSH session/)
+  await mkdir(join(root, 'docs'))
+  await assert.rejects(run({ kb_id: 'kb', file_path: 'docs' }), /regular file/)
+  fs.contains = () => false
+  await assert.rejects(run({ kb_id: 'kb', file_path: filename }), /outside the current DSH workspace/)
+  assert.deepEqual(requests, [])
+})
+
+test('upload forwards permission errors to the caller', async t => {
+  const { filename, client, run } = await uploadFixture(t)
+  client.uploadFile = async () => { throw new Error('403: editor access required') }
+  await assert.rejects(run({ kb_id: 'kb-denied', file_path: filename }), /403: editor access required/)
+})
+
+test('upload accepts a named chat attachment without requiring a filesystem service', async t => {
+  const { requests, run } = await uploadFixture(t)
+  const attachment = { attachmentId: 'f-1', bytes: 3, name: ' notes.txt', mediaType: 'text/plain' }
+  const agent = {
+    ctx: { get: name => name === 'attachments' ? { async *readFileStream() { yield new Uint8Array([1, 2, 3]) } } : undefined },
+    session: { deriveMessages: () => [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'file', attachment }] }] },
+  }
+  const value = await run({ kb_id: 'kb-chat', attachment_name: attachment.name }, { agent, signal: never })
+  assert.equal(value.file_name, attachment.name)
+  assert.deepEqual(requests[0].bytes, new Uint8Array([1, 2, 3]))
+})
+
+test('upload drops the bytes if the workspace file changes during the read', async t => {
+  const { filename, fs, requests, run } = await uploadFixture(t)
+  const originalRead = fs.readBytes.bind(fs)
+  fs.readBytes = async (target, signal, limit) => {
+    const bytes = await originalRead(target, signal, limit)
+    const originalStat = fs.stat.bind(fs)
+    fs.stat = async (target, signal) => ({ ...await originalStat(target, signal), version: 'replacement' })
+    return bytes
+  }
+  await assert.rejects(run({ kb_id: 'kb', file_path: filename }), /changed while it was being read/)
+  assert.deepEqual(requests, [])
 })

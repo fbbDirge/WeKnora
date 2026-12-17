@@ -162,6 +162,7 @@ type KnowledgeBaseRepository interface {
 	// Returns:
 	//   - Possible errors such as database connection failure, unique constraint conflicts, etc.
 	CreateKnowledgeBase(ctx context.Context, kb *types.KnowledgeBase) error
+	CopyKnowledgeFolders(ctx context.Context, tenantID uint64, source, destination string) error
 
 	// GetKnowledgeBaseByID queries a knowledge base by ID
 	// Parameters:

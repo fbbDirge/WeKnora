@@ -17,9 +17,10 @@ const (
 
 // EvaluationTask contains information about an evaluation task
 type EvaluationTask struct {
-	ID        string `json:"id"`         // Unique task ID
-	TenantID  uint64 `json:"tenant_id"`  // Tenant/Organization ID
-	DatasetID string `json:"dataset_id"` // Dataset ID for evaluation
+	ID                    string `json:"id"`                                 // Unique task ID
+	TenantID              uint64 `json:"tenant_id"`                          // Tenant/Organization ID
+	DatasetID             string `json:"dataset_id"`                         // Dataset ID for evaluation
+	SourceKnowledgeBaseID string `json:"source_knowledge_base_id,omitempty"` // Workspace KB used as the evaluation template
 
 	StartTime time.Time        `json:"start_time"`        // Task start time
 	Status    EvaluationStatue `json:"status"`            // Current task status

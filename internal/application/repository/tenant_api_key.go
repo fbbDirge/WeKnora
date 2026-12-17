@@ -20,6 +20,16 @@ func NewTenantAPIKeyRepository(db *gorm.DB) interfaces.TenantAPIKeyRepository {
 	return &tenantAPIKeyRepository{db: db}
 }
 
+func (r *tenantAPIKeyRepository) IsActiveWorkspaceMember(ctx context.Context, tenantID uint64, userID string) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&types.TenantMember{}).
+		Joins("JOIN users ON users.id = tenant_members.user_id AND users.deleted_at IS NULL").
+		Where("tenant_members.tenant_id = ? AND tenant_members.user_id = ?", tenantID, userID).
+		Where("tenant_members.status = ? AND users.is_active = ?", types.TenantMemberStatusActive, true).
+		Count(&count).Error
+	return count > 0, err
+}
+
 func (r *tenantAPIKeyRepository) CreateAPIKey(ctx context.Context, key *types.TenantAPIKey) error {
 	return r.db.WithContext(ctx).Create(key).Error
 }
@@ -61,17 +71,21 @@ func (r *tenantAPIKeyRepository) ListPlatformAPIKeys(ctx context.Context) ([]*ty
 func (r *tenantAPIKeyRepository) UpdateAPIKey(
 	ctx context.Context, tenantID uint64, id uint64, update *types.TenantAPIKey,
 ) (*types.TenantAPIKey, error) {
+	updates := map[string]any{
+		"name":               update.Name,
+		"full_access":        update.FullAccess,
+		"knowledge_base_ids": update.KnowledgeBaseIDs,
+		"capabilities":       update.Capabilities,
+		"expires_at":         update.ExpiresAt,
+	}
+	if update.BoundUserID != "" {
+		updates["bound_user_id"] = update.BoundUserID
+	}
 	res := r.db.WithContext(ctx).
 		Model(&types.TenantAPIKey{}).
 		Where("id = ? AND tenant_id = ? AND scope_type = ? AND revoked_at IS NULL",
 			id, tenantID, types.APIKeyScopeTenant).
-		Updates(map[string]any{
-			"name":               update.Name,
-			"full_access":        update.FullAccess,
-			"knowledge_base_ids": update.KnowledgeBaseIDs,
-			"capabilities":       update.Capabilities,
-			"expires_at":         update.ExpiresAt,
-		})
+		Updates(updates)
 	if res.Error != nil {
 		return nil, res.Error
 	}

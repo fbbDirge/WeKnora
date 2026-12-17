@@ -194,7 +194,7 @@ const authStore = useAuthStore()
 // role/share check.
 const isOwner = computed<boolean>(() => {
   const kb = props.kbInfo
-  if (!kb) return false
+  if (!kb || kb.department_permission === 'viewer') return false
   const creatorId = kb.creator_id || ''
   const userId = authStore.user?.id || ''
   if (!creatorId) return false
@@ -217,6 +217,7 @@ const effectiveKBPermission = computed<string>(() => {
 
 const accessRoleLabel = computed<string>(() => {
   if (!isViaShare.value && isOwner.value) return t('knowledgeBase.accessInfo.roleOwner')
+  if (props.kbInfo?.department_permission) return t(`organization.role.${props.kbInfo.department_permission}`)
   const perm = effectiveKBPermission.value
   if (perm) return t(`organization.role.${perm}`)
   return '--'
@@ -224,6 +225,9 @@ const accessRoleLabel = computed<string>(() => {
 
 const accessPermissionSummary = computed<string>(() => {
   if (!isViaShare.value && isOwner.value) return t('knowledgeBase.accessInfo.permissionOwner')
+  if (props.kbInfo?.department_permission === 'viewer') return t('knowledgeBase.accessInfo.permissionViewer')
+  if (props.kbInfo?.department_permission === 'editor') return t('permissionGroups.editor')
+  if (props.kbInfo?.department_permission === 'admin') return t('permissionGroups.admin')
   const perm = effectiveKBPermission.value
   if (perm === 'admin') return t('knowledgeBase.accessInfo.permissionAdmin')
   if (perm === 'editor') return t('knowledgeBase.accessInfo.permissionEditor')

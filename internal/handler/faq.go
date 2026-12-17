@@ -537,6 +537,12 @@ func (h *FAQHandler) GetImportProgress(c *gin.Context) {
 		return
 	}
 
+	if progress != nil {
+		if err := types.AuthorizeKnowledgeBaseIDs(ctx, progress.KBID); err != nil {
+			_ = c.Error(err)
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    progress,

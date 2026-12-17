@@ -31,6 +31,7 @@ const (
 	PrincipalAuthSourceContextKey ContextKey = "PrincipalAuthSource"
 	// TenantAPIKeyScopeContextKey carries per-API-key operation and KB scopes.
 	TenantAPIKeyScopeContextKey ContextKey = "TenantAPIKeyScope"
+	DepartmentKBScopeContextKey ContextKey = "DepartmentKBScope"
 	// AuditAPIKeyContextKey carries the API key id/name for activity
 	// attribution only. It is not an authorization grant.
 	AuditAPIKeyContextKey ContextKey = "AuditAPIKey"

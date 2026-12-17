@@ -6,7 +6,7 @@ English | [简体中文](./README_CN.md)
 
 A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`) plugin that gives the harness agent
 first-class access to a [WeKnora](https://github.com/Tencent/WeKnora) knowledge base: hybrid retrieval, full document
-reading, and WeKnora's own composed answers with citations.
+reading, file uploads, and WeKnora's own composed answers with citations.
 
 dsh ships no retrieval, embedding or knowledge-base capability of its own — its search tools (`grep`, `glob`) read the
 workspace, and `web_search` reads the internet. This plugin fills that gap with your organization's documents.
@@ -14,22 +14,34 @@ workspace, and `web_search` reads the internet. This plugin fills that gap with 
 ## Install
 
 ```sh
-# from npm (recommended: installs prebuilt code, no build permission needed)
-dsh plugin --profile web add @wxg-prc-cpg/dsh-weknora
-
-# or from a checkout of this repository
+# From the repository root, build and install the local version with file uploads.
+npm --prefix packages/dsh-weknora ci
 dsh plugin --profile web add ./packages/dsh-weknora
 ```
 
-Then point it at your deployment. The shipped configuration layer reads environment variables, so the quickest start is:
+Open **Settings → WeKnora knowledge base** in DSH. Choose **API key**, enter your WeKnora service URL and its key, then save. You can use the service origin or the full `/api/v1` URL. Advanced settings include the workspace ID for platform keys, default knowledge base IDs, and a default agent ID.
+
+Deployments integrated with an enterprise identity provider can select **Enterprise sign-in** to authorize knowledge base calls as the current employee. Settings apply to sessions sharing the current DSH profile. Saved keys can be replaced or cleared. Enter the key for the new service when changing the URL.
+
+Workspace owners register the identity service, enable the connection, and link employees under **Settings → Member management → DSH enterprise sign-in** in their workspace. On a managed employee installation, signing in to DSH supplies the service URL and the employee's short-lived credential. [Enterprise deployment](./enterprise/README.md)
+
+You can also set deployment defaults through environment variables before starting DSH.
 
 ```sh
 export WEKNORA_BASE_URL=https://weknora.example.com   # or http://localhost:8080
-export WEKNORA_API_KEY=sk-...                          # a WeKnora API key with `retrieve` (+ `chat` for ask)
+export WEKNORA_API_KEY=sk-...                          # retrieve for reads, ingest for uploads, chat for ask
 export WEKNORA_KNOWLEDGE_BASE_IDS=kb-123,kb-456        # optional default scope
 export WEKNORA_RESOURCE_URLS=public                    # default; `handle` keeps internal file refs
 dsh web
 ```
+
+For DSH deployments that integrate their enterprise identity provider with WeKnora, select enterprise sessions in the plugin profile or set the environment variable below before starting DSH.
+
+```sh
+export WEKNORA_AUTH_MODE=enterprise-session
+```
+
+Each tool call asks the Host's `enterpriseWeknora` service for a short-lived WeKnora authorization bound to the active DSH agent. The Host supplies the trusted API root and the user's token. A deployment can optionally set `WEKNORA_BASE_URL` to pin that same API root. Leave `WEKNORA_API_KEY` unset in this mode. A missing or expired enterprise session stops the request, and logout cancels requests in progress. WeKnora checks the current user's knowledge-base grants, write permission and session ownership. The default mode for existing profiles is `api-key`. [Implementing the enterprise identity service](./enterprise/README.md)
 
 For anything beyond that, override the row from your profile's `cordis.patch.yml`
 (`$DSH_HOME/profiles/<name>/cordis.patch.yml`):
@@ -45,6 +57,7 @@ For anything beyond that, override the row from your profile's `cordis.patch.yml
     maxResults: 8
     maxChunkChars: 1200
     requestTimeoutMs: 30000
+    maxUploadBytes: 52428800
     chatTimeoutMs: 300000
     resourceUrls: handle   # default is `public` so cited images are directly loadable; `handle` keeps internal refs
     toolPrefix: weknora    # rename the tools, e.g. to mount two deployments side by side
@@ -52,6 +65,7 @@ For anything beyond that, override the row from your profile's `cordis.patch.yml
       listKnowledgeBases: true
       search: true
       readDocument: true
+      upload: true
       ask: true
 ```
 
@@ -77,6 +91,7 @@ Mounting two deployments is two rows with two prefixes:
 | `weknora_list_knowledge_bases` | `GET /knowledge-bases` | Knowledge base names and ids, to report what exists or to narrow a later search |
 | `weknora_search` | `POST /knowledge-search` + `GET /knowledge/search` | Ranked passages verbatim, each with a `knowledge_id`, score and chunk index, plus any document the query names |
 | `weknora_read_document` | `GET /chunks/:knowledge_id` + `GET /knowledge/:id` | One document's passages reassembled in order, led by its title and summary, with paging |
+| `weknora_upload` | `POST /knowledge-bases/:id/knowledge/file` (multipart) | Accepted document ID, filename, knowledge base ID and parse status |
 | `weknora_ask` | `POST /sessions` (new sessions only), then `POST /knowledge-chat/:id` or `POST /agent-chat/:id` | WeKnora's own answer, its citations, the server-side tools it used, and a resumable `session_id` |
 
 `weknora_search` is the workhorse: it returns the source text for the agent to reason over, which keeps the agent's own
@@ -87,8 +102,7 @@ reachable.
 
 Scope works without configuration. An unscoped call is refused by the retrieval endpoint and answered from nothing by
 the RAG one, so when `knowledgeBaseIds` is empty the plugin resolves every knowledge base the credential can see and
-uses all of them, resolving that list once per process and sharing it between `weknora_search` and `weknora_ask`.
-Making the model choose first would be worse: knowledge bases are frequently named too poorly to choose between.
+uses them. API key mode caches this list per plugin instance. Enterprise mode resolves the list for each call, and filters configured default knowledge bases against the current user's grants.
 
 `weknora_ask` delegates the whole question to WeKnora. Reserve it for broad or synthesis questions spanning many
 documents, where retrieving passages yourself would take several rounds — it runs another model server-side, so it is
@@ -105,8 +119,10 @@ fan out across ten sub-questions without ten model round trips.
 
 ## Permissions and data flow
 
-The plugin has no tools for ingesting documents, editing chunks, or deleting knowledge-base content.
-Listing knowledge bases, searching, and reading documents require only the `retrieve` scope. `weknora_ask` also
+To upload a chat attachment, attach a file and ask, “Upload the attached `handbook.pdf` to knowledge base `kb-team`.” The tool takes exactly one source: `attachment_name` for a file in the current conversation or `file_path` for a path relative to the active DSH workspace. Set `kb_id` for the destination. You can omit it when exactly one default knowledge base is configured. WeKnora parses the document asynchronously after accepting it.
+
+In API key mode, uploads use the configured API key's `ingest` capability and write access to the destination knowledge base. A user-bound key also follows that user's department and role grants. DSH users sharing a plugin configuration upload with the same key. Set `tools.upload: false` to disable uploads in this profile.
+For API keys, listing knowledge bases, searching, and reading documents require only the `retrieve` scope. `weknora_ask` also
 requires `chat`. It creates a server-side WeKnora session if no `session_id` is supplied; otherwise it continues the
 specified session. This records a chat turn in WeKnora, streams the answer, and returns the session ID for follow-up.
 
@@ -134,7 +150,8 @@ The shipped configuration layer also reads `WEKNORA_RESOURCE_URLS` (`public` or 
 | `agentId` | unset | Sends `weknora_ask` to the ReAct pipeline |
 | `maxResults` | `8` | Also the ceiling for `max_results` and for cited references |
 | `maxChunkChars` | `1200` | Per-passage character budget |
-| `requestTimeoutMs` | `30000` | Retrieval and document reads |
+| `requestTimeoutMs` | `30000` | Timeout in milliseconds for retrieval, document reads, and uploads |
+| `maxUploadBytes` | `52428800` (50 MiB) | Maximum file size for an upload. The server also enforces its own limit. |
 | `chatTimeoutMs` | `300000` | `weknora_ask`, which waits on WeKnora's own model calls |
 | `resourceUrls` | `public` | `public` returns directly loadable file URLs; `handle` keeps internal `resource://` refs. A knowledge-base-restricted API key is retried as `handle`. Override with `WEKNORA_RESOURCE_URLS`. |
 | `toolPrefix` | `weknora` | Tool-name prefix, `^[a-z][a-z0-9_]*$` |
@@ -168,7 +185,7 @@ types still accept and serve them — so a rename on either side fails CI instea
 
 ## Compatibility
 
-The headless integration test uses dsh `0.2.2-rc.5` with a mock WeKnora server and a fake model.
+Uploads were tested on the local DSH `0.2.3-alpha.3` build with a Web session attachment and a headless agent's workspace file. A mock WeKnora server verified the uploaded bytes.
 
 Verified against dsh `0.1.0-rc.8` and WeKnora `0.8.0`. dsh is in developer preview and states that breaking changes
 will happen; this package deliberately has **no runtime dependencies** and hands `ctx.tools.register()` a plain object,

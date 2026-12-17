@@ -11,13 +11,23 @@ package contract
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
+	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 type contractCall struct {
@@ -26,7 +36,85 @@ type contractCall struct {
 	Path          string            `json:"path"`
 	Query         map[string]string `json:"query"`
 	Body          json.RawMessage   `json:"body"`
+	ContentType   string            `json:"contentType"`
 	GoRequestType *string           `json:"goRequestType"`
+}
+
+type uploadKB struct {
+	interfaces.KnowledgeBaseService
+}
+
+func (uploadKB) GetKnowledgeBaseByID(_ context.Context, id string) (*types.KnowledgeBase, error) {
+	return &types.KnowledgeBase{ID: id, TenantID: 7}, nil
+}
+
+type uploadService struct {
+	interfaces.KnowledgeService
+	content []byte
+	channel string
+}
+
+func (s *uploadService) CreateKnowledgeFromFile(_ context.Context, kbID string, file *multipart.FileHeader,
+	_ map[string]string, _ *bool, _ string, _ []string, channel string, _ *types.KnowledgeProcessOverrides,
+) (*types.Knowledge, error) {
+	f, err := file.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	s.channel = channel
+	s.content, err = io.ReadAll(f)
+	return &types.Knowledge{ID: "doc", KnowledgeBaseID: kbID, FileName: file.Filename, ParseStatus: types.ParseStatusPending}, err
+}
+
+func TestPluginMultipartUploadBindsToFileHandler(t *testing.T) {
+	for _, call := range loadFixture(t).Calls {
+		if call.Tool != "weknora_upload" {
+			continue
+		}
+		require.Equal(t, "multipart/form-data", call.ContentType)
+		var parts struct {
+			File    struct{ Name, Text string }
+			Channel string
+		}
+		dec := json.NewDecoder(bytes.NewReader(call.Body))
+		dec.DisallowUnknownFields()
+		require.NoError(t, dec.Decode(&parts))
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		f, err := form.CreateFormFile("file", parts.File.Name)
+		require.NoError(t, err)
+		_, err = io.WriteString(f, parts.File.Text)
+		require.NoError(t, err)
+		require.NoError(t, form.WriteField("channel", parts.Channel))
+		require.NoError(t, form.Close())
+
+		service := &uploadService{}
+		h := handler.NewKnowledgeHandler(nil, service, uploadKB{}, nil, nil, nil, nil, nil, nil, nil, nil)
+		r := gin.New()
+		r.Use(middleware.ErrorHandler())
+		r.POST("/api/v1/knowledge-bases/:id/knowledge/file", h.CreateKnowledgeFromFile)
+		req := httptest.NewRequest(call.Method, call.Path, &body)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		ctx := types.WithCaller(req.Context(), types.Caller{TenantID: 7, UserID: "user", Role: types.TenantRoleAdmin})
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req.WithContext(types.WithExecutionTenant(ctx, 7)))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, types.ChannelAPI, service.channel)
+		require.Equal(t, []byte(parts.File.Text), service.content)
+		var reply struct {
+			Success bool
+			Data    types.Knowledge
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &reply))
+		require.True(t, reply.Success)
+		require.Equal(t, "doc", reply.Data.ID)
+		require.Equal(t, "kb-product", reply.Data.KnowledgeBaseID)
+		require.Equal(t, parts.File.Name, reply.Data.FileName)
+		require.Equal(t, types.ParseStatusPending, reply.Data.ParseStatus)
+		return
+	}
+	t.Fatal("the fixture no longer covers file upload")
 }
 
 type contractFixture struct {

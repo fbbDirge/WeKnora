@@ -13,13 +13,9 @@ var errTenantAPIKeyScopeForbidden = stderrors.New("workspace API key scope forbi
 
 // APIKeyRoutePolicy declares how an X-API-Key caller may use a single route.
 //
-// Design: API-key authorization is a SEPARATE authority from the JWT
-// role/ownership guards. Ownership ("creator OR Admin+") is a human concept
-// and never applies to a machine principal; instead every API-key-accessible
-// route declares one policy here, and the APIKeyGate is the single place that
-// enforces it. Routes that declare no policy are denied for API keys by
-// default (fail-closed), which removes the old "remember to add APIKeyDeny"
-// footgun.
+// Every API-key-accessible route declares the key capabilities it accepts.
+// Undeclared routes deny API keys. Downstream role, ownership and KB guards
+// independently limit a bound key to the authority of its current member.
 type APIKeyRoutePolicy struct {
 	// PlatformOnly rejects workspace-bound keys even when they are full-access.
 	// It is used for control-plane routes under /system/admin and cross-workspace

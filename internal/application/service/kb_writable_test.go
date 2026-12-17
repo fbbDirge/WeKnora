@@ -53,4 +53,22 @@ func TestKBWritableIDs(t *testing.T) {
 	require.Empty(t, kbWritableIDs(apiKey(chatOnly), shares, targets, true))
 	ingest := types.TenantAPIKeyScope{Capabilities: types.StringArray{string(types.APIKeyCapabilityIngest)}}
 	require.Equal(t, []string{"own"}, kbWritableIDs(apiKey(ingest), shares, targets, true))
+	ingest.BoundUserID = "u"
+	ingest.KnowledgeBaseIDs = types.StringArray{"shared-editor"}
+	memberKey := types.WithTenantAPIKeyScope(caller(types.TenantRoleViewer, "u"), ingest)
+	require.Empty(t, kbWritableIDs(memberKey, shares, targets, false))
+	memberKey = types.WithTenantAPIKeyScope(caller(types.TenantRoleContributor, "u"), ingest)
+	require.Equal(t, []string{"shared-editor"}, kbWritableIDs(memberKey, shares, targets, true))
+	memberKey = types.WithDepartmentKBScope(memberKey, map[string]types.OrgMemberRole{"own": types.OrgRoleEditor})
+	require.Empty(t, kbWritableIDs(memberKey, shares, targets, true))
+}
+
+func TestBoundKeyWikiWritesRequireKnowledgeBaseOwnership(t *testing.T) {
+	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 42, UserID: "sharer", Role: types.TenantRoleContributor})
+	ctx = types.WithTenantAPIKeyScope(ctx, types.TenantAPIKeyScope{BoundUserID: "sharer", FullAccess: true})
+	svc := sessionService{knowledgeBaseService: scopeTestKBService{}}
+	targets := types.SearchTargets{{KnowledgeBaseID: "mine", TenantID: 42}, {KnowledgeBaseID: "colleague", TenantID: 42}}
+	ids, err := svc.writableWikiKBIDs(ctx, targets)
+	require.NoError(t, err)
+	require.Equal(t, []string{"mine"}, ids)
 }

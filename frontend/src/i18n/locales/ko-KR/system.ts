@@ -66,6 +66,12 @@ export default {
     }
   },
   system: {
+    dshRegistration: {
+      description: '워크스페이스를 선택하여 DSH 기업 로그인에 사용할 ID 공급자를 관리하세요.',
+      workspace: '워크스페이스',
+      search: '워크스페이스 이름 또는 ID로 검색',
+      unregistered: '이 워크스페이스에는 등록된 ID 공급자가 없습니다.',
+    },
     title: '시스템 정보',
     sectionDescription: '시스템 버전 정보 및 사용자 계정 설정 보기',
     loadingInfo: '정보 로딩 중...',

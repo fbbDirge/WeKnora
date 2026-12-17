@@ -1107,7 +1107,7 @@ func (h *Handler) applyFollowUpMentions(ctx context.Context, followUp *qaRequest
 	followUp.tagScopes = mergeTagScopesFromRequestIDs(
 		tagScopesFromMentionedItems(reqs), followUp.tagIDs, followUp.knowledgeBaseIDs)
 
-	if err := types.AuthorizeTenantAPIKeyKnowledgeTargets(
+	if err := types.AuthorizeKnowledgeTargets(
 		ctx, followUp.knowledgeBaseIDs, followUp.knowledgeIDs,
 	); err != nil {
 		logger.Warnf(ctx, "dropping follow-up mentions outside API key KB scope: %v", err)

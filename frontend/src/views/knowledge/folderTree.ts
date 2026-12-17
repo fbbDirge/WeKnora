@@ -266,6 +266,18 @@ export function joinFolderPath(parent: string, name: string): string {
   return normalizeFolderPath(parent ? `${parent}/${name}` : name)
 }
 
+/** A created folder must be one complete child of the selected directory. */
+export function newFolderPath(parent: string, input: string): string | undefined {
+  const name = input.trim()
+  if (!name || /[/\\\u0000-\u001f\u007f]/u.test(name)) return
+  const path = parent ? `${parent}/${name}` : name
+  const encode = new TextEncoder()
+  if (joinFolderPath(parent, name) !== path
+    || encode.encode(name).length > MAX_FOLDER_SEGMENT_LENGTH
+    || encode.encode(path).length > MAX_FOLDER_PATH_LENGTH) return
+  return path
+}
+
 /** Flat picker row for a canonical folder path (used for optimistic create rows). */
 export function folderOptionFromPath(path: string): { path: string; name: string; depth: number } {
   const segments = path.split('/').filter(Boolean)

@@ -124,6 +124,11 @@
                     <tr v-for="key in apiKeys" :key="key.id">
                       <td>
                         <span class="api-key-name">{{ key.name }}</span>
+                        <span
+                          class="api-key-member"
+                          :class="{ 'api-key-member--unbound': !key.bound_user_id }"
+                          :title="formatBoundMember(key)"
+                        >{{ formatBoundMember(key) }}</span>
                       </td>
                       <td>
                         <code class="api-key-fingerprint">{{ formatKeyMaskedValue(key) }}</code>
@@ -472,6 +477,7 @@
       :close-on-overlay-click="false"
       :confirm-text="$t('integrations.api.createApiKey')"
       :confirm-loading="apiKeyCreating"
+      :confirm-disabled="!activeMemberLabels.has(apiKeyForm.bound_user_id)"
       @update:visible="(v: boolean) => apiKeyDialogVisible = v"
       @confirm="createScopedAPIKey"
     >
@@ -484,6 +490,20 @@
             v-model="apiKeyForm.name"
             :placeholder="$t('integrations.api.apiKeyNamePlaceholder')"
           />
+        </div>
+
+        <div class="api-key-dialog-row">
+          <div class="api-key-dialog-row__label">
+            <label>{{ $t('integrations.api.apiKeyBoundMember') }}</label>
+          </div>
+          <t-select
+            v-model="apiKeyForm.bound_user_id"
+            filterable
+            :aria-label="$t('integrations.api.apiKeyBoundMember')"
+            :placeholder="$t('integrations.api.apiKeySelectMember')"
+            :options="memberOptions"
+          />
+          <p class="scope-hint">{{ $t('integrations.api.apiKeyBoundMemberHint') }}</p>
         </div>
 
         <div class="api-key-dialog-row">
@@ -575,6 +595,7 @@
       storage-key="setting-drawer:width:api-key-scope"
       :confirm-text="$t('common.save')"
       :confirm-loading="apiKeyScopeSaving"
+      :confirm-disabled="!activeMemberLabels.has(editingAPIKeyForm.bound_user_id)"
       @update:visible="(v: boolean) => apiKeyScopeDialogVisible = v"
       @confirm="saveAPIKeyConfiguration"
     >
@@ -587,6 +608,20 @@
             v-model="editingAPIKeyForm.name"
             :placeholder="$t('integrations.api.apiKeyNamePlaceholder')"
           />
+        </div>
+
+        <div class="api-key-dialog-row">
+          <div class="api-key-dialog-row__label">
+            <label>{{ $t('integrations.api.apiKeyBoundMember') }}</label>
+          </div>
+          <t-select
+            v-model="editingAPIKeyForm.bound_user_id"
+            filterable
+            :aria-label="$t('integrations.api.apiKeyBoundMember')"
+            :placeholder="$t('integrations.api.apiKeySelectMember')"
+            :options="memberOptions"
+          />
+          <p class="scope-hint">{{ $t('integrations.api.apiKeyBoundMemberHint') }}</p>
         </div>
 
         <div class="api-key-dialog-row">
@@ -692,6 +727,7 @@ import {
   type TenantAPIKey,
   type TenantAPIKeyCapability,
 } from '@/api/tenant'
+import { fetchAllTenantMembers, type TenantMember } from '@/api/tenant/members'
 import { getApiBaseUrl } from '@/utils/api-base'
 import {
   DEFAULT_TENANT_API_KEY_CAPABILITIES,
@@ -724,6 +760,16 @@ const apiKeyCreating = ref(false)
 const apiKeyScopeDialogVisible = ref(false)
 const apiKeyScopeSaving = ref(false)
 const editingAPIKey = ref<TenantAPIKey | null>(null)
+const members = ref<TenantMember[]>([])
+const activeMemberLabels = computed(() => new Map(
+  members.value.filter(member => member.status === 'active').map(member => [
+    member.user_id,
+    member.username && member.email && member.username !== member.email
+      ? `${member.username} (${member.email})`
+      : member.username || member.email || member.user_id,
+  ]),
+))
+const memberOptions = computed(() => Array.from(activeMemberLabels.value, ([value, label]) => ({ value, label })))
 const knowledgeBasesLoading = ref(false)
 const knowledgeBases = ref<Array<{ id: string; name: string }>>([])
 const secretInput = ref('')
@@ -772,6 +818,7 @@ const editingCapabilitySelections = reactive<Record<TenantAPIKeyCapability, bool
 
 const editingAPIKeyForm = reactive({
   name: '',
+  bound_user_id: '',
   knowledge_base_ids: [] as string[],
   tenant_full_enabled: false,
   expires_at_unix: undefined as number | undefined,
@@ -808,6 +855,7 @@ function toggleEditingCapabilityGroup(group: ApiKeyCapabilityGroup, selected: bo
 
 const apiKeyForm = reactive({
   name: '',
+  bound_user_id: '',
   knowledge_base_ids: [] as string[],
   // Tenant-full keys already cover every capability. Scoped keys default to
   // retrieval + chat + agent reads so a fresh integration can ask questions
@@ -1140,10 +1188,12 @@ async function load() {
       throw new Error(t('integrations.api.loadFailed'))
     }
     tenantId.value = Number(activeTenantId)
-    await Promise.all([
+    const [tenantMembers] = await Promise.all([
+      fetchAllTenantMembers(tenantId.value),
       loadAPIKeys(),
       loadKnowledgeBaseOptions(),
     ])
+    members.value = tenantMembers
 
     const cfgResp = await getAPIPrincipalConfig(tenantId.value)
     if (!cfgResp.success || !cfgResp.data) {
@@ -1175,8 +1225,8 @@ async function loadAPIKeys() {
       throw new Error(resp.message || t('integrations.api.loadApiKeysFailed'))
     }
     apiKeys.value = resp.data || []
-    if (!apiKey.value && apiKeys.value.length > 0) {
-      apiKey.value = apiKeys.value[0].api_key || ''
+    if (!apiKey.value) {
+      apiKey.value = apiKeys.value.find(key => key.bound_user_id)?.api_key || ''
     }
   } catch (err: any) {
     MessagePlugin.error(err?.message || t('integrations.api.loadApiKeysFailed'))
@@ -1437,6 +1487,8 @@ function openApiDoc() {
 
 function openCreateAPIKeyDialog() {
   apiKeyForm.name = ''
+  const currentUserId = authStore.user?.id || ''
+  apiKeyForm.bound_user_id = activeMemberLabels.value.has(currentUserId) ? currentUserId : ''
   apiKeyForm.knowledge_base_ids = []
   apiKeyForm.tenant_full_enabled = false
   API_KEY_CAPABILITIES.forEach((capability) => {
@@ -1451,6 +1503,10 @@ async function createScopedAPIKey() {
     MessagePlugin.error(t('integrations.api.apiKeyNameRequired'))
     return
   }
+  if (!activeMemberLabels.value.has(apiKeyForm.bound_user_id)) {
+    MessagePlugin.error(t('integrations.api.apiKeySelectMember'))
+    return
+  }
   if (!apiKeyFullAccessEnabled.value && selectedCapabilities().length === 0) {
     MessagePlugin.error(t('integrations.api.apiKeyCapabilitiesRequired'))
     return
@@ -1459,6 +1515,7 @@ async function createScopedAPIKey() {
   try {
     const resp = await createTenantAPIKey(tenantId.value, {
       name: apiKeyForm.name.trim(),
+      bound_user_id: apiKeyForm.bound_user_id,
       full_access: apiKeyFullAccessEnabled.value,
       // KB scoping only applies to capabilities that touch knowledge bases.
       knowledge_base_ids: apiKeyKnowledgeScopeApplies.value ? apiKeyForm.knowledge_base_ids : [],
@@ -1483,6 +1540,7 @@ async function createScopedAPIKey() {
 function openEditAPIKeyScope(key: TenantAPIKey) {
   editingAPIKey.value = key
   editingAPIKeyForm.name = key.name
+  editingAPIKeyForm.bound_user_id = key.bound_user_id || ''
   editingAPIKeyForm.tenant_full_enabled = key.full_access
   editingAPIKeyForm.knowledge_base_ids = normalizeAPIKeyKnowledgeBaseIDs(key.knowledge_base_ids)
   const expiresAt = key.expires_at ? Date.parse(key.expires_at) : Number.NaN
@@ -1505,6 +1563,10 @@ async function saveAPIKeyConfiguration() {
     MessagePlugin.error(t('integrations.api.apiKeyNameRequired'))
     return
   }
+  if (!activeMemberLabels.value.has(editingAPIKeyForm.bound_user_id)) {
+    MessagePlugin.error(t('integrations.api.apiKeySelectMember'))
+    return
+  }
   if (!editingAPIKeyFullAccessEnabled.value && editingSelectedCapabilities.value.length === 0) {
     MessagePlugin.error(t('integrations.api.apiKeyCapabilitiesRequired'))
     return
@@ -1513,6 +1575,7 @@ async function saveAPIKeyConfiguration() {
   try {
     const resp = await updateTenantAPIKey(tenantId.value, key.id, {
       name: editingAPIKeyForm.name.trim(),
+      bound_user_id: editingAPIKeyForm.bound_user_id,
       full_access: editingAPIKeyFullAccessEnabled.value,
       capabilities: editingAPIKeyFullAccessEnabled.value ? [] : editingSelectedCapabilities.value,
       knowledge_base_ids: editingKnowledgeScopeApplies.value ? editingAPIKeyForm.knowledge_base_ids : [],
@@ -1561,6 +1624,11 @@ function formatKeyKnowledgeScope(ids: readonly string[] | null | undefined) {
   if (!normalizedIDs.length) return t('integrations.api.allKnowledgeBases')
   const names = normalizedIDs.map((id) => knowledgeBases.value.find((kb) => kb.id === id)?.name || id)
   return names.join(', ')
+}
+
+function formatBoundMember(key: TenantAPIKey) {
+  if (!key.bound_user_id) return t('integrations.api.apiKeyUnbound')
+  return activeMemberLabels.value.get(key.bound_user_id) || key.bound_user_id
 }
 
 function formatKeyMaskedValue(key: TenantAPIKey) {
@@ -1972,6 +2040,20 @@ onBeforeUnmount(stopPlayground)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.api-key-member {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-secondary);
+
+  &--unbound {
+    color: var(--td-warning-color);
+  }
 }
 
 .api-key-fingerprint {

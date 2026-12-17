@@ -73,6 +73,7 @@ function calledTools(messages) {
  * Start the fake model.
  * @param options.searchTool - tool name to call first.
  * @param options.readTool - tool name to call with a knowledge_id from the first result.
+ * @param options.upload - optional upload-only scenario with a tool name and its arguments.
  * @returns the base URL (with `/v1`), the recorded requests, and a close function.
  */
 export async function startFakeModel(options = {}) {
@@ -108,6 +109,13 @@ export async function startFakeModel(options = {}) {
 
       const already = calledTools(messages)
       const results = toolMessages(messages)
+
+      if (options.upload) {
+        const { tool, args } = options.upload
+        if (already.includes(tool)) streamText(response, body.model, results.at(-1) ?? '')
+        else streamToolCall(response, body.model, tool, args)
+        return
+      }
 
       if (!already.includes(searchTool)) {
         streamToolCall(response, body.model, searchTool, { query: userQuestion(messages) })

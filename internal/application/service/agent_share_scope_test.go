@@ -40,6 +40,7 @@ func TestCheckAgentKBScopeShareable(t *testing.T) {
 	}
 	contributor := role(types.TenantRoleContributor)
 	fullAccess := types.WithTenantAPIKeyScope(contributor, types.TenantAPIKeyScope{FullAccess: true})
+	bound := types.WithTenantAPIKeyScope(contributor, types.TenantAPIKeyScope{BoundUserID: "sharer", FullAccess: true})
 	cases := []struct {
 		name          string
 		ctx           context.Context
@@ -57,6 +58,9 @@ func TestCheckAgentKBScopeShareable(t *testing.T) {
 		{name: "no KBs", ctx: contributor, after: scopedAgent("none")},
 		{name: "admin shares anything", ctx: role(types.TenantRoleAdmin), after: scopedAgent("all")},
 		{name: "full-access key", ctx: fullAccess, after: scopedAgent("all")},
+		{name: "bound full-access key respects creator", ctx: bound, after: scopedAgent("selected", "colleague"), wantErr: true},
+		{name: "bound full-access key cannot share all KBs", ctx: bound, after: scopedAgent("all"), wantErr: true},
+		{name: "bound key cannot share outside its department", ctx: types.WithDepartmentKBScope(bound, map[string]types.OrgMemberRole{}), after: scopedAgent("selected", "mine"), wantErr: true},
 		{
 			name: "edit keeps an admin-shared all scope", ctx: contributor,
 			before: scopedAgent("all"), after: scopedAgent("all"),

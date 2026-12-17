@@ -5,23 +5,34 @@ export interface ToolToggles {
   listKnowledgeBases?: boolean
   search?: boolean
   readDocument?: boolean
+  upload?: boolean
   ask?: boolean
 }
 
+export type AuthMode = 'api-key' | 'enterprise-session'
+
 /** User-supplied configuration, as written in a Cordis patch row. */
 export interface Config {
+  /** Use the current DSH enterprise identity for each tool execution, or a deployment API key. */
+  authMode?: AuthMode
+  /** Optional Settings override for this profile's WeKnora API root. */
+  endpoint?: string
+  /** Write-only JSON pair [destination, API key]. An empty string clears the credential. */
+  credential?: string
   /** WeKnora API root, with or without the `/api/v1` suffix. */
   baseUrl?: string
   /** Tenant or platform API key, sent as `X-API-Key`. */
   apiKey?: string
   /** Workspace id, required only for platform-scoped API keys (`X-Tenant-ID`). */
   tenantId?: string
-  /** Default knowledge-base scope when a call names none. */
+  /** Default retrieval scope. A single id is also the default upload destination. */
   knowledgeBaseIds?: string[]
   /** Default custom agent for `weknora_ask`; omitted uses the RAG pipeline. */
   agentId?: string
   /** Default and maximum number of chunks a search returns. */
   maxResults?: number
+  /** Maximum number of bytes accepted from a workspace file or chat attachment for upload. */
+  maxUploadBytes?: number
   /** Per-chunk character budget before the plugin truncates content. */
   maxChunkChars?: number
   /** Timeout for non-streaming requests. */
@@ -42,13 +53,16 @@ export interface Config {
 
 /** Configuration after defaults and validation. */
 export interface ResolvedConfig {
-  baseUrl: string
+  authMode: AuthMode
+  /** Undefined only when the enterprise deployment leaves the API root to the Host. */
+  baseUrl: string | undefined
   apiKey: string | undefined
   tenantId: string | undefined
   knowledgeBaseIds: string[]
   agentId: string | undefined
   maxResults: number
   maxChunkChars: number
+  maxUploadBytes: number
   requestTimeoutMs: number
   chatTimeoutMs: number
   resourceUrls: 'handle' | 'public'
@@ -60,6 +74,7 @@ const DEFAULTS = {
   baseUrl: 'http://localhost:8080/api/v1',
   maxResults: 8,
   maxChunkChars: 1200,
+  maxUploadBytes: 50 * 1024 * 1024,
   requestTimeoutMs: 30_000,
   chatTimeoutMs: 300_000,
   resourceUrls: 'public',
@@ -85,6 +100,21 @@ const TOOL_PREFIX = /^[a-z][a-z0-9_]*$/
 export function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '')
   return API_ROOT.test(trimmed) ? trimmed : `${trimmed}/api/v1`
+}
+
+/**
+ * A delegated credential is valid only at the trusted, complete WeKnora API root.
+ * HTTP is supported for local development on loopback.
+ */
+export function enterpriseApiRoot(value: string): string {
+  const url = new URL(value)
+  const loopback = ['localhost', '[::1]'].includes(url.hostname) || /^127(?:\.\d{1,3}){3}$/.test(url.hostname)
+  const path = url.pathname.replace(/\/+$/, '')
+  if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
+    || url.username || url.password || /[?#]/.test(value) || !API_ROOT.test(path)) {
+    throw new Error('The enterprise WeKnora API root is invalid.')
+  }
+  return url.origin + path
 }
 
 function positiveInt(value: unknown, field: string, violations: string[]): number | undefined {
@@ -137,16 +167,25 @@ export function resolveConfig(raw: Config | undefined): ResolvedConfig {
     throw new ConfigError(['config must be an object'])
   }
 
-  const baseUrlInput = optionalString(config.baseUrl, 'baseUrl', violations) ?? DEFAULTS.baseUrl
-  let baseUrl: string = DEFAULTS.baseUrl
-  try {
-    const url = new URL(normalizeBaseUrl(baseUrlInput))
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      violations.push(`baseUrl must use http or https, received ${url.protocol}`)
+  const authMode = config.authMode === undefined ? 'api-key' : config.authMode
+  if (authMode !== 'api-key' && authMode !== 'enterprise-session') {
+    violations.push('authMode must be "api-key" or "enterprise-session"')
+  }
+  const baseUrlInput = optionalString(config.baseUrl, 'baseUrl', violations)
+    ?? (authMode === 'api-key' ? DEFAULTS.baseUrl : undefined)
+  let baseUrl: string | undefined
+  if (baseUrlInput !== undefined) {
+    try {
+      const url = new URL(normalizeBaseUrl(baseUrlInput))
+      if (authMode === 'enterprise-session') {
+        baseUrl = enterpriseApiRoot(url.toString())
+      } else {
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') violations.push('baseUrl must use http or https')
+        baseUrl = url.toString().replace(/\/+$/, '')
+      }
+    } catch {
+      violations.push('baseUrl must be an absolute URL acceptable for the selected authMode')
     }
-    baseUrl = url.toString().replace(/\/+$/, '')
-  } catch {
-    violations.push(`baseUrl must be an absolute URL, received ${JSON.stringify(baseUrlInput)}`)
   }
 
   const resourceUrls = config.resourceUrls ?? DEFAULTS.resourceUrls
@@ -164,12 +203,17 @@ export function resolveConfig(raw: Config | undefined): ResolvedConfig {
     violations.push('tools must be an object of booleans')
   }
 
+  const maxUploadBytes = config.maxUploadBytes === undefined ? DEFAULTS.maxUploadBytes : config.maxUploadBytes
+  if (!Number.isSafeInteger(maxUploadBytes) || maxUploadBytes < 1) violations.push('maxUploadBytes must be a positive integer')
+
   const resolved: ResolvedConfig = {
+    authMode,
     baseUrl,
-    apiKey: optionalString(config.apiKey, 'apiKey', violations),
-    tenantId: optionalString(config.tenantId, 'tenantId', violations),
+    apiKey: authMode === 'enterprise-session' ? undefined : optionalString(config.apiKey, 'apiKey', violations),
+    tenantId: authMode === 'enterprise-session' ? undefined : optionalString(config.tenantId, 'tenantId', violations),
     knowledgeBaseIds: stringList(config.knowledgeBaseIds, 'knowledgeBaseIds', violations) ?? [],
     agentId: optionalString(config.agentId, 'agentId', violations),
+    maxUploadBytes,
     maxResults: positiveInt(config.maxResults, 'maxResults', violations) ?? DEFAULTS.maxResults,
     maxChunkChars: positiveInt(config.maxChunkChars, 'maxChunkChars', violations) ?? DEFAULTS.maxChunkChars,
     requestTimeoutMs: positiveInt(config.requestTimeoutMs, 'requestTimeoutMs', violations) ?? DEFAULTS.requestTimeoutMs,
@@ -180,6 +224,7 @@ export function resolveConfig(raw: Config | undefined): ResolvedConfig {
       listKnowledgeBases: toggle(toolToggles.listKnowledgeBases, 'tools.listKnowledgeBases', true, violations),
       search: toggle(toolToggles.search, 'tools.search', true, violations),
       readDocument: toggle(toolToggles.readDocument, 'tools.readDocument', true, violations),
+      upload: toggle(toolToggles.upload, 'tools.upload', true, violations),
       ask: toggle(toolToggles.ask, 'tools.ask', true, violations),
     },
   }

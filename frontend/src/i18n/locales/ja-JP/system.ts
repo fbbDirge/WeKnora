@@ -66,6 +66,12 @@ export default {
     }
   },
   system: {
+    dshRegistration: {
+      description: 'ワークスペースを選択して、DSH 企業ログインに使用する ID プロバイダーを管理します。',
+      workspace: 'ワークスペース',
+      search: 'ワークスペース名または ID で検索',
+      unregistered: 'このワークスペースには ID プロバイダーが登録されていません。',
+    },
     title: 'システム情報',
     sectionDescription: 'システムのバージョン情報とユーザアカウント設定を表示します',
     loadingInfo: '情報を読み込み中...',

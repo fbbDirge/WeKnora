@@ -89,12 +89,12 @@ type KnowledgeService interface {
 		page *types.Pagination,
 		filter types.KnowledgeListFilter,
 	) (*types.PageResult, error)
-	// ListKnowledgeFolderTree returns the folder hierarchy derived from the
-	// folder_path of every knowledge entry in a knowledge base, with per-folder
-	// document counts. It powers the document sidebar tree.
+	// ListKnowledgeFolderTree returns explicit and document-derived folders with per-folder counts.
 	ListKnowledgeFolderTree(ctx context.Context, kbID string) (*types.KnowledgeFolderTree, error)
+	// CreateKnowledgeFolder creates a persistent document folder, including when empty.
+	CreateKnowledgeFolder(ctx context.Context, kbID, folderPath string) error
 	// MoveKnowledgeToFolder re-files knowledge entries under the given folder
-	// path (empty means the knowledge base top level). Folders are derived from
+	// path (empty means the knowledge base top level). Additional folders are derived from
 	// the stored paths, so a path that does not exist yet is created implicitly.
 	MoveKnowledgeToFolder(
 		ctx context.Context,
@@ -289,6 +289,8 @@ type KnowledgeRepository interface {
 		kbID string,
 		params *types.KnowledgeCheckParams,
 	) (bool, *types.Knowledge, error)
+	// CreateKnowledgeFolder returns false when an explicit or document-derived folder already exists.
+	CreateKnowledgeFolder(ctx context.Context, tenantID uint64, kbID, folderPath string) (bool, error)
 	// ListKnowledgeFolderCounts aggregates the number of knowledge entries
 	// stored directly in each folder_path of a knowledge base.
 	ListKnowledgeFolderCounts(

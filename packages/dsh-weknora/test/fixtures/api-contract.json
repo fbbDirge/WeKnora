@@ -15,6 +15,18 @@
       "goRequestType": null
     },
     {
+      "tool": "weknora_upload",
+      "method": "POST",
+      "path": "/api/v1/knowledge-bases/kb-product/knowledge/file",
+      "query": {},
+      "contentType": "multipart/form-data",
+      "body": {
+        "file": { "name": "产品说明.md", "text": "文档内容" },
+        "channel": "api"
+      },
+      "goRequestType": null
+    },
+    {
       "tool": "weknora_search",
       "method": "POST",
       "path": "/api/v1/knowledge-search",
@@ -101,6 +113,7 @@
       "id",
       "title",
       "file_name",
+      "parse_status",
       "description",
       "knowledge_base_id",
       "knowledge_base_name"

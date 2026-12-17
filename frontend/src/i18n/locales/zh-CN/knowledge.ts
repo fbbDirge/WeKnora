@@ -1395,6 +1395,10 @@ export default {
     tagUpdateSuccess: '标签已更新',
     tagEditDialogHeading: '编辑标签',
     folderTree: {
+      create: '新建文件夹',
+      createSuccess: '文件夹已创建',
+      createFailed: '文件夹创建失败',
+      invalidName: '请使用单个文件夹名称，检查分隔符、结尾的点和路径长度。',
       totalDocuments: '共 {count} 个文档',
       countHint: '当前目录 {direct} 个文档，含子目录共 {total} 个',
       filteredCount: '匹配 {count} 个文档',

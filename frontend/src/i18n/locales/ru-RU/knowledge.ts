@@ -1395,6 +1395,10 @@ export default {
     tagUpdateSuccess: 'Тег успешно обновлен',
     tagEditDialogHeading: 'Редактировать теги',
     folderTree: {
+      create: 'Новая папка',
+      createSuccess: 'Папка создана',
+      createFailed: 'Не удалось создать папку',
+      invalidName: 'Введите одно имя папки. Проверьте разделители, точки в конце имени и длину пути.',
       totalDocuments: 'Всего документов: {count}',
       countHint: 'В этой папке: {direct}, с подпапками: {total}',
       filteredCount: 'Найдено документов: {count}',

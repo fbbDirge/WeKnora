@@ -73,6 +73,7 @@ type TenantRepository interface {
 
 type TenantAPIKeyCreateRequest struct {
 	TenantID         uint64
+	BoundUserID      *string // Defaults to the authenticated creator for workspace keys.
 	ScopeType        types.APIKeyScopeType
 	Name             string
 	FullAccess       bool
@@ -90,6 +91,7 @@ type TenantAPIKeyCreateResult struct {
 // 配置语义与创建接口一致：FullAccess 为 true 时忽略细粒度能力和知识库范围。
 type TenantAPIKeyUpdateRequest struct {
 	TenantID         uint64
+	BoundUserID      *string // Omission preserves the binding, including on legacy keys.
 	APIKeyID         uint64
 	Name             string
 	FullAccess       bool
@@ -99,6 +101,7 @@ type TenantAPIKeyUpdateRequest struct {
 }
 
 type TenantAPIKeyRepository interface {
+	IsActiveWorkspaceMember(ctx context.Context, tenantID uint64, userID string) (bool, error)
 	CreateAPIKey(ctx context.Context, key *types.TenantAPIKey) error
 	GetAPIKeyByHash(ctx context.Context, hash string) (*types.TenantAPIKey, error)
 	ListAPIKeys(ctx context.Context, tenantID uint64) ([]*types.TenantAPIKey, error)

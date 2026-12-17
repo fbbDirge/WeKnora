@@ -118,11 +118,15 @@ func NewKnowledgeHandler(
 	}
 }
 
-// requireKBOwnershipOrAdmin enforces the same "KB creator OR Admin+" matrix
-// used by OwnedKBOrAdmin for routes whose KB id comes from the request body.
+// requireKBOwnershipOrAdmin enforces the same "KB creator / department editor OR Admin+"
+// matrix used by CanEditKB for routes whose KB id comes from the request body.
 func (h *KnowledgeHandler) requireKBOwnershipOrAdmin(c *gin.Context, kbID string) error {
+	ctx := c.Request.Context()
+	if types.CanEditDepartmentKB(ctx, types.CallerFromContext(ctx).TenantID, kbID) {
+		return nil
+	}
 	evalErr := middleware.EvaluateOwnershipOrRole(
-		c.Request.Context(),
+		ctx,
 		h.cfg,
 		types.TenantRoleAdmin,
 		func() (string, error) { return resolveKBCreatorByKBID(c, h.kbService, kbID) },
@@ -1590,7 +1594,7 @@ func (h *KnowledgeHandler) GetGalleryConfig(c *gin.Context) {
 
 // ListKnowledgeFolders godoc
 // @Summary      获取知识库文件夹目录树
-// @Description  返回知识库内由文件夹上传形成的目录树，包含每个文件夹的直接文档数与含子目录的总数
+// @Description  返回知识库内主动创建和由文档路径形成的目录树，包含每个文件夹的直接文档数与含子目录的总数
 // @Tags         知识管理
 // @Accept       json
 // @Produce      json
@@ -1627,6 +1631,50 @@ func (h *KnowledgeHandler) ListKnowledgeFolders(c *gin.Context) {
 		"success": true,
 		"data":    tree,
 	})
+}
+
+// KnowledgeFolderPath identifies a document folder by its canonical path relative to the KB root.
+type KnowledgeFolderPath struct {
+	FolderPath string `json:"folder_path" binding:"required" extensions:"x-agent=folder_path"`
+}
+
+// CreateKnowledgeFolder godoc
+// @Summary      新建文档文件夹
+// @Description  在知识库中创建可独立保留的空文件夹，沿用文档上传权限
+// @Tags         知识管理
+// @Accept       json
+// @Produce      json
+// @Param        id path string true "知识库 ID"
+// @Param        request body KnowledgeFolderPath true "文件夹相对路径"
+// @Success      201 {object} handler.DataResponse{data=handler.KnowledgeFolderPath} "创建成功"
+// @Failure      400 {object} errors.AppError "无效路径"
+// @Failure      403 {object} errors.AppError "权限不足"
+// @Failure      409 {object} errors.AppError "同名文件夹已存在"
+// @Security     Bearer
+// @Security     ApiKeyAuth
+// @Router       /knowledge-bases/{id}/knowledge/folders [post]
+func (h *KnowledgeHandler) CreateKnowledgeFolder(c *gin.Context) {
+	_, kbID, tenantID, _, err := h.validateKnowledgeBaseWriteAccessWithKBID(c, c.Param("id"))
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	var req KnowledgeFolderPath
+	if err := c.ShouldBindJSON(&req); err != nil {
+		_ = c.Error(errors.NewBadRequestError("请输入文件夹路径"))
+		return
+	}
+	ctx := types.WithExecutionTenant(c.Request.Context(), tenantID)
+	if err := h.kgService.CreateKnowledgeFolder(ctx, kbID, req.FolderPath); err != nil {
+		if appErr, ok := errors.IsAppError(err); ok {
+			_ = c.Error(appErr)
+		} else {
+			logger.ErrorWithFields(ctx, err, nil)
+			_ = c.Error(errors.NewInternalServerError("创建文件夹失败"))
+		}
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"success": true, "data": req})
 }
 
 // MoveKnowledgeToFolderRequest is the body schema for POST /knowledge/folder.
@@ -1962,9 +2010,11 @@ func (h *KnowledgeHandler) BatchDeleteKnowledge(c *gin.Context) {
 		c.Error(errors.NewForbiddenError("No permission to delete knowledge"))
 		return
 	}
-	if err := h.requireKBOwnershipOrAdmin(c, kbID); err != nil {
-		c.Error(err)
-		return
+	if !types.CanDeleteDepartmentDocuments(ctx, effectiveTenantID, kbID) {
+		if err := h.requireKBOwnershipOrAdmin(c, kbID); err != nil {
+			c.Error(err)
+			return
+		}
 	}
 	ctx = types.WithExecutionTenant(c.Request.Context(), effectiveTenantID)
 
@@ -2287,7 +2337,7 @@ func (h *KnowledgeHandler) GetKnowledgeBatch(c *gin.Context) {
 		knowledges = filterKnowledgeByAgentScope(knowledges, *agentScope)
 	}
 
-	if apiKeySet := tenantAPIKeyAllowedKBSet(ctx); apiKeySet != nil {
+	if apiKeySet := requestAllowedKBSet(ctx); apiKeySet != nil {
 		allowedKBSet = intersectKBAllowSet(allowedKBSet, apiKeySet)
 	}
 	if allowedKBSet != nil {
@@ -3014,7 +3064,7 @@ func (h *KnowledgeHandler) SearchKnowledge(c *gin.Context) {
 				}
 			}
 		}
-		scopes = filterKnowledgeSearchScopesForAPIKey(ctx, scopes)
+		scopes = filterKnowledgeSearchScopesForRequest(ctx, scopes)
 		if len(scopes) == 0 {
 			c.JSON(http.StatusOK, gin.H{
 				"success":  true,
@@ -3039,7 +3089,7 @@ func (h *KnowledgeHandler) SearchKnowledge(c *gin.Context) {
 		return
 	}
 
-	if scopes, restricted := tenantAPIKeySearchScopes(ctx); restricted {
+	if scopes, restricted := requestKnowledgeSearchScopes(ctx); restricted {
 		if len(scopes) == 0 {
 			c.JSON(http.StatusOK, gin.H{
 				"success":  true,
@@ -3337,6 +3387,12 @@ func (h *KnowledgeHandler) GetKnowledgeMoveProgress(c *gin.Context) {
 		return
 	}
 
+	if progress != nil {
+		if err := types.AuthorizeKnowledgeBaseIDs(ctx, progress.SourceKBID, progress.TargetKBID); err != nil {
+			_ = c.Error(err)
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    progress,
@@ -3622,16 +3678,16 @@ func requireTenantAPIKeyKnowledgeBase(ctx context.Context, kbID string) error {
 }
 
 func requireTenantAPIKeyKnowledgeBases(ctx context.Context, kbIDs ...string) error {
-	return types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, kbIDs...)
+	return types.AuthorizeKnowledgeBaseIDs(ctx, kbIDs...)
 }
 
-func tenantAPIKeyAllowedKBSet(ctx context.Context) map[string]bool {
-	scope, ok := types.TenantAPIKeyScopeFromContext(ctx)
-	if !ok || !scope.IsKnowledgeBaseRestricted() {
+func requestAllowedKBSet(ctx context.Context) map[string]bool {
+	ids, restricted := types.KnowledgeBaseScopeIDs(ctx)
+	if !restricted {
 		return nil
 	}
-	allowed := make(map[string]bool, len(scope.KnowledgeBaseIDs))
-	for _, id := range scope.KnowledgeBaseIDs {
+	allowed := make(map[string]bool, len(ids))
+	for _, id := range ids {
 		allowed[id] = true
 	}
 	return allowed
@@ -3666,8 +3722,8 @@ func filterKnowledgesByKBAllowSet(knowledges []*types.Knowledge, allowed map[str
 	return filtered
 }
 
-func filterKnowledgeSearchScopesForAPIKey(ctx context.Context, scopes []types.KnowledgeSearchScope) []types.KnowledgeSearchScope {
-	allowed := tenantAPIKeyAllowedKBSet(ctx)
+func filterKnowledgeSearchScopesForRequest(ctx context.Context, scopes []types.KnowledgeSearchScope) []types.KnowledgeSearchScope {
+	allowed := requestAllowedKBSet(ctx)
 	if allowed == nil {
 		return scopes
 	}
@@ -3680,17 +3736,17 @@ func filterKnowledgeSearchScopesForAPIKey(ctx context.Context, scopes []types.Kn
 	return filtered
 }
 
-func tenantAPIKeySearchScopes(ctx context.Context) ([]types.KnowledgeSearchScope, bool) {
-	scope, ok := types.TenantAPIKeyScopeFromContext(ctx)
-	if !ok || !scope.IsKnowledgeBaseRestricted() {
+func requestKnowledgeSearchScopes(ctx context.Context) ([]types.KnowledgeSearchScope, bool) {
+	ids, restricted := types.KnowledgeBaseScopeIDs(ctx)
+	if !restricted {
 		return nil, false
 	}
 	tenantID, ok := types.TenantIDFromContext(ctx)
 	if !ok || tenantID == 0 {
 		return nil, true
 	}
-	scopes := make([]types.KnowledgeSearchScope, 0, len(scope.KnowledgeBaseIDs))
-	for _, kbID := range scope.KnowledgeBaseIDs {
+	scopes := make([]types.KnowledgeSearchScope, 0, len(ids))
+	for _, kbID := range ids {
 		scopes = append(scopes, types.KnowledgeSearchScope{TenantID: tenantID, KBID: kbID})
 	}
 	return scopes, true

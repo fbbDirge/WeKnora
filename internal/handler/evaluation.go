@@ -123,6 +123,11 @@ func (e *EvaluationHandler) GetEvaluationResult(c *gin.Context) {
 		return
 	}
 
+	if err := types.AuthorizeKnowledgeBaseIDs(ctx, result.Task.SourceKnowledgeBaseID); err != nil {
+		c.Error(err)
+		return
+	}
+
 	logger.Info(ctx, "Retrieved evaluation result successfully")
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

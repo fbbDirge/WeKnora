@@ -66,6 +66,12 @@ export default {
     }
   },
   system: {
+    dshRegistration: {
+      description: '选择工作空间，管理该空间用于 DSH 企业登录的身份来源。',
+      workspace: '工作空间',
+      search: '按空间名称或 ID 查找',
+      unregistered: '此空间尚未登记企业身份来源。',
+    },
     title: '系统信息',
     sectionDescription: '查看系统版本信息和用户账户配置',
     loadingInfo: '正在加载信息...',

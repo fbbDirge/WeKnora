@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
@@ -706,8 +707,7 @@ func (s *knowledgeService) ListPagedKnowledgeByKnowledgeBaseID(ctx context.Conte
 }
 
 // ListKnowledgeFolderTree returns the folder hierarchy of a knowledge base with
-// per-folder document counts, derived from the folder_path stored on each
-// knowledge entry.
+// per-folder document counts, including explicitly created empty folders.
 func (s *knowledgeService) ListKnowledgeFolderTree(ctx context.Context,
 	kbID string,
 ) (*types.KnowledgeFolderTree, error) {
@@ -719,9 +719,42 @@ func (s *knowledgeService) ListKnowledgeFolderTree(ctx context.Context,
 	return types.BuildKnowledgeFolderTree(counts), nil
 }
 
+// CreateKnowledgeFolder persists an explicit path, so it remains visible without files.
+func (s *knowledgeService) CreateKnowledgeFolder(ctx context.Context, kbID, folderPath string) error {
+	path, err := normalizeTargetFolderPath(ctx, folderPath)
+	if err != nil {
+		return err
+	}
+	if path == "" || path != folderPath || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		return werrors.NewBadRequestError("请输入有效的相对文件夹路径")
+	}
+	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
+	if err != nil {
+		return err
+	}
+	if kb == nil || kb.ID != kbID {
+		return werrors.NewNotFoundError("knowledge base not found")
+	}
+	ctx, err = requireKBWrite(ctx, kb)
+	if err != nil {
+		return err
+	}
+	if kb.Type != "" && kb.Type != types.KnowledgeBaseTypeDocument {
+		return werrors.NewBadRequestError("仅文档知识库支持创建文件夹")
+	}
+	created, err := s.repo.CreateKnowledgeFolder(ctx, kb.TenantID, kbID, path)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return werrors.NewConflictError("同名文件夹已存在")
+	}
+	return nil
+}
+
 // MoveKnowledgeToFolder re-files knowledge entries under folderPath. Since
 // folders are derived from the stored paths, a folder that does not exist yet is
-// created by this call; a folder whose last entry moves away disappears.
+// created by this call. Explicitly created folders survive moving their last entry.
 func (s *knowledgeService) MoveKnowledgeToFolder(ctx context.Context,
 	kbID string, ids []string, folderPath string,
 ) (int64, error) {

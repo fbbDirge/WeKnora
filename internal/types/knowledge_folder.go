@@ -112,6 +112,15 @@ func KnowledgeFolderParent(path string) string {
 	return ""
 }
 
+// KnowledgeFolder keeps explicitly created folders visible even without documents.
+type KnowledgeFolder struct {
+	KnowledgeBaseID string `gorm:"primaryKey;size:36"`
+	TenantID        uint64 `gorm:"primaryKey;autoIncrement:false"`
+	FolderPath      string `gorm:"primaryKey;size:1024"`
+}
+
+func (KnowledgeFolder) TableName() string { return "knowledge_folders" }
+
 // KnowledgeFolderCount is one row of the folder aggregation query: the number
 // of knowledge entries stored directly in a folder path.
 type KnowledgeFolderCount struct {

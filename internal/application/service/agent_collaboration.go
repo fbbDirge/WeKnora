@@ -32,6 +32,7 @@ type AgentCollaboration struct {
 	db            *gorm.DB
 	agents        interfaces.CustomAgentService
 	messages      interfaces.MessageService
+	groups        interfaces.PermissionGroupRepository
 	users         interfaces.UserService
 	members       interfaces.TenantMemberService
 	tenants       interfaces.TenantService
@@ -52,6 +53,7 @@ func NewAgentCollaboration(
 	users interfaces.UserService,
 	members interfaces.TenantMemberService,
 	tenants interfaces.TenantService,
+	groups interfaces.PermissionGroupRepository,
 ) *AgentCollaboration {
 	s := &AgentCollaboration{
 		db:       db,
@@ -60,6 +62,7 @@ func NewAgentCollaboration(
 		users:    users,
 		members:  members,
 		tenants:  tenants,
+		groups:   groups,
 	}
 	s.Runtime = collaboration.New(collaboration.NewStore(db), s.run)
 	s.Runtime.WakeParent = s.resumeParent
@@ -360,6 +363,9 @@ func (s *AgentCollaboration) attach(
 			if !types.CallerFromContext(currentCtx).Role.HasPermission(types.CallerFromContext(ctx).Role) {
 				return errors.New("delegating user's role was reduced; start a newly authorized turn")
 			}
+			if types.DepartmentScopeReduced(ctx, currentCtx) {
+				return errors.New("delegating user's knowledge base permissions changed; start a newly authorized turn")
+			}
 			var saved delegatedConfig
 			if err := json.Unmarshal([]byte(b.Child.Member.ConfigJSON), &saved); err != nil {
 				return err
@@ -409,7 +415,11 @@ func (s *AgentCollaboration) workerContext(ctx context.Context, scope collaborat
 		principal.ActingVia = previous.ActingVia
 	}
 	ctx = types.WithPrincipal(ctx, principal)
-	return ctx, nil
+	permissions, err := s.groups.GetUserScope(ctx, scope.TenantID, scope.UserID)
+	if err != nil {
+		return nil, err
+	}
+	return types.WithDepartmentKBScope(ctx, permissions), nil
 }
 
 func (s *AgentCollaboration) run(ctx context.Context, w collaboration.Work) (collaboration.Result, error) {

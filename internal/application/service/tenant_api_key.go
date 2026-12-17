@@ -12,6 +12,7 @@ import (
 	"time"
 
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -29,6 +30,19 @@ type tenantAPIKeyService struct {
 
 func NewTenantAPIKeyService(repo interfaces.TenantAPIKeyRepository) interfaces.TenantAPIKeyService {
 	return &tenantAPIKeyService{repo: repo}
+}
+
+func (s *tenantAPIKeyService) validateBinding(ctx context.Context, tenantID uint64, userID string) error {
+	if userID != "" && !types.IsSyntheticUserID(userID) {
+		active, err := s.repo.IsActiveWorkspaceMember(ctx, tenantID, userID)
+		if err != nil {
+			return err
+		}
+		if active {
+			return nil
+		}
+	}
+	return apperrors.NewValidationError("bound_user_id must be an active member of this workspace")
 }
 
 func (s *tenantAPIKeyService) CreateAPIKey(
@@ -59,11 +73,22 @@ func (s *tenantAPIKeyService) CreateAPIKey(
 		expiresAt = &utc
 	}
 	var tenantID *uint64
+	var boundUserID string
 	if scopeType == types.APIKeyScopeTenant {
 		tenantID = &req.TenantID
+		boundUserID = types.CallerFromContext(ctx).UserID
+		if req.BoundUserID != nil {
+			boundUserID = strings.TrimSpace(*req.BoundUserID)
+		}
+		if err := s.validateBinding(ctx, req.TenantID, boundUserID); err != nil {
+			return nil, err
+		}
+	} else if req.BoundUserID != nil {
+		return nil, apperrors.NewValidationError("bound_user_id is only supported for workspace API keys")
 	}
 	key := &types.TenantAPIKey{
 		TenantID:         tenantID,
+		BoundUserID:      boundUserID,
 		ScopeType:        scopeType,
 		Name:             name,
 		KeyHash:          hashTenantAPIKey(token),
@@ -93,6 +118,9 @@ func (s *tenantAPIKeyService) AuthenticateAPIKey(ctx context.Context, token stri
 		return nil, err
 	}
 	if key.RevokedAt != nil {
+		return nil, apprepo.ErrTenantAPIKeyNotFound
+	}
+	if !key.IsPlatform() && key.BoundUserID == "" {
 		return nil, apprepo.ErrTenantAPIKeyNotFound
 	}
 	if key.ExpiresAt != nil && time.Now().UTC().After(key.ExpiresAt.UTC()) {
@@ -160,6 +188,12 @@ func (s *tenantAPIKeyService) UpdateAPIKey(
 		KnowledgeBaseIDs: normalizeAPIKeyIDs(req.KnowledgeBaseIDs),
 		Capabilities:     capabilities,
 		ExpiresAt:        expiresAt,
+	}
+	if req.BoundUserID != nil {
+		key.BoundUserID = strings.TrimSpace(*req.BoundUserID)
+		if err := s.validateBinding(ctx, req.TenantID, key.BoundUserID); err != nil {
+			return nil, err
+		}
 	}
 	if key.FullAccess {
 		key.KnowledgeBaseIDs = nil

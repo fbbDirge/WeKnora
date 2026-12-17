@@ -11,6 +11,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrKnowledgeNotFound = errors.New("knowledge not found")
@@ -67,7 +68,7 @@ func (r *knowledgeRepository) GetKnowledgeByID(
 	id string,
 ) (*types.Knowledge, error) {
 	var knowledge types.Knowledge
-	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(&knowledge).Error; err != nil {
+	if err := departmentKBQuery(ctx, r.db, "knowledges.knowledge_base_id").Where("tenant_id = ? AND id = ?", tenantID, id).First(&knowledge).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrKnowledgeNotFound
 		}
@@ -79,7 +80,7 @@ func (r *knowledgeRepository) GetKnowledgeByID(
 // GetKnowledgeByIDOnly returns knowledge by ID without tenant filter (for permission resolution).
 func (r *knowledgeRepository) GetKnowledgeByIDOnly(ctx context.Context, id string) (*types.Knowledge, error) {
 	var knowledge types.Knowledge
-	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&knowledge).Error; err != nil {
+	if err := departmentKBQuery(ctx, r.db, "knowledges.knowledge_base_id").Where("id = ?", id).First(&knowledge).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrKnowledgeNotFound
 		}
@@ -93,7 +94,7 @@ func (r *knowledgeRepository) ListKnowledgeByKnowledgeBaseID(
 	ctx context.Context, tenantID uint64, kbID string,
 ) ([]*types.Knowledge, error) {
 	var knowledges []*types.Knowledge
-	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND knowledge_base_id = ?", tenantID, kbID).
+	if err := departmentKBQuery(ctx, r.db, "knowledges.knowledge_base_id").Where("tenant_id = ? AND knowledge_base_id = ?", tenantID, kbID).
 		Order("created_at DESC").Find(&knowledges).Error; err != nil {
 		return nil, err
 	}
@@ -262,16 +263,44 @@ func (r *knowledgeRepository) ListKnowledgeFolderCounts(
 	kbID string,
 ) ([]*types.KnowledgeFolderCount, error) {
 	var counts []*types.KnowledgeFolderCount
-	if err := r.db.WithContext(ctx).
-		Model(&types.Knowledge{}).
-		Select("folder_path AS folder_path, COUNT(*) AS count").
-		Where("tenant_id = ? AND knowledge_base_id = ? AND parse_status <> ?",
-			tenantID, kbID, types.ParseStatusDeleting).
-		Group("folder_path").
-		Find(&counts).Error; err != nil {
-		return nil, err
+	db := r.db.WithContext(ctx)
+	documents := db.Model(&types.Knowledge{}).Select("folder_path, COUNT(*) AS count").
+		Where("tenant_id = ? AND knowledge_base_id = ? AND parse_status <> ?", tenantID, kbID, types.ParseStatusDeleting).
+		Group("folder_path")
+	explicit := db.Model(&types.KnowledgeFolder{}).Select("folder_path, 0 AS count").
+		Where("tenant_id = ? AND knowledge_base_id = ?", tenantID, kbID)
+	err := db.Raw(`SELECT folder_path, SUM(count) AS count FROM (? UNION ALL ?) AS folders GROUP BY folder_path`,
+		documents, explicit).Scan(&counts).Error
+	return counts, err
+}
+
+func folderSubtree(tenantID uint64, kbID, path string) func(*gorm.DB) *gorm.DB {
+	// Compare a literal prefix so SQLite and PostgreSQL agree on case and
+	// folder names containing SQL wildcards.
+	prefix := path + "/"
+	return func(db *gorm.DB) *gorm.DB {
+		return db.Where("tenant_id = ? AND knowledge_base_id = ? AND (folder_path = ? OR substr(folder_path, 1, length(?)) = ?)",
+			tenantID, kbID, path, prefix, prefix)
 	}
-	return counts, nil
+}
+
+func (r *knowledgeRepository) CreateKnowledgeFolder(ctx context.Context, tenantID uint64, kbID, path string) (bool, error) {
+	var created bool
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockActiveKnowledgeBase(tx, tenantID, kbID); err != nil {
+			return err
+		}
+		subtree := folderSubtree(tenantID, kbID, path)
+		documents := tx.Model(&types.Knowledge{}).Select("1").Scopes(subtree).
+			Where("parse_status <> ?", types.ParseStatusDeleting)
+		explicit := tx.Model(&types.KnowledgeFolder{}).Select("1").Scopes(subtree)
+		result := tx.Exec(`INSERT INTO knowledge_folders (tenant_id, knowledge_base_id, folder_path)
+			SELECT ?, ?, ? WHERE NOT EXISTS (?) AND NOT EXISTS (?) ON CONFLICT DO NOTHING`,
+			tenantID, kbID, path, documents, explicit)
+		created = result.RowsAffected == 1
+		return result.Error
+	})
+	return created, err
 }
 
 // UpdateKnowledgeFolderPath files the given knowledge entries under folderPath.
@@ -312,30 +341,37 @@ func (r *knowledgeRepository) RenameKnowledgeFolderPath(
 		return 0, errors.New("source folder path is required")
 	}
 
-	// The rewrite is done row by row rather than with SQL string functions so it
-	// behaves identically on PostgreSQL and SQLite.
-	var rows []*types.Knowledge
-	if err := r.db.WithContext(ctx).
-		Select("id", "folder_path").
-		Where("tenant_id = ? AND knowledge_base_id = ? AND (folder_path = ? OR folder_path LIKE ? ESCAPE ?)",
-			tenantID, kbID, from, escapeLikeKeyword(from)+"/%", likeEscapeChar).
-		Find(&rows).Error; err != nil {
-		return 0, err
+	subtree := folderSubtree(tenantID, kbID, from)
+	destination := func(path string) string {
+		return types.NormalizeKnowledgeFolderPath(to + strings.TrimPrefix(path, from))
 	}
-	if len(rows) == 0 {
-		return 0, nil
-	}
-
-	// Group by destination so each distinct rewrite is a single UPDATE.
-	byTarget := map[string][]string{}
-	for _, row := range rows {
-		suffix := strings.TrimPrefix(row.FolderPath, from)
-		byTarget[types.NormalizeKnowledgeFolderPath(to+suffix)] = append(
-			byTarget[types.NormalizeKnowledgeFolderPath(to+suffix)], row.ID)
-	}
-
 	var affected int64
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockActiveKnowledgeBase(tx, tenantID, kbID); err != nil {
+			return err
+		}
+		var rows []*types.Knowledge
+		if err := tx.Select("id", "folder_path").Scopes(subtree).
+			Clauses(clause.Locking{Strength: "UPDATE"}).Find(&rows).Error; err != nil {
+			return err
+		}
+		var markers []types.KnowledgeFolder
+		if err := tx.Clauses(clause.Returning{}).Scopes(subtree).Delete(&markers).Error; err != nil {
+			return err
+		}
+		for i := range markers {
+			markers[i].FolderPath = destination(markers[i].FolderPath)
+		}
+		if len(markers) > 0 {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(markers, 200).Error; err != nil {
+				return err
+			}
+		}
+		byTarget := make(map[string][]string)
+		for _, row := range rows {
+			target := destination(row.FolderPath)
+			byTarget[target] = append(byTarget[target], row.ID)
+		}
 		for target, targetIDs := range byTarget {
 			result := tx.Model(&types.Knowledge{}).
 				Where("tenant_id = ? AND knowledge_base_id = ? AND id IN (?)", tenantID, kbID, targetIDs).
@@ -394,7 +430,7 @@ func (r *knowledgeRepository) GetKnowledgeBatch(
 	ctx context.Context, tenantID uint64, ids []string,
 ) ([]*types.Knowledge, error) {
 	var knowledge []*types.Knowledge
-	if err := r.db.WithContext(ctx).
+	if err := departmentKBQuery(ctx, r.db, "knowledges.knowledge_base_id").
 		Where("tenant_id = ? AND id IN ?", tenantID, ids).
 		Find(&knowledge).Error; err != nil {
 		return nil, err
@@ -410,7 +446,7 @@ func (r *knowledgeRepository) GetKnowledgeBatchByIDOnly(
 		return nil, nil
 	}
 	var knowledge []*types.Knowledge
-	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&knowledge).Error; err != nil {
+	if err := departmentKBQuery(ctx, r.db, "knowledges.knowledge_base_id").Where("id IN ?", ids).Find(&knowledge).Error; err != nil {
 		return nil, err
 	}
 	return knowledge, nil

@@ -93,7 +93,7 @@ func (s *customAgentService) CreateAgent(ctx context.Context, agent *types.Custo
 	// agents. Synthetic system-{tenantID} users (X-API-Key path) leave
 	// the field empty via IsSyntheticUserID, which makes the agent
 	// tenant-owned (Admin+ only).
-	if uid, ok := types.UserIDFromContext(ctx); ok && !types.IsSyntheticUserID(uid) {
+	if uid := types.CallerFromContext(ctx).UserID; uid != "" && !types.IsSyntheticUserID(uid) {
 		agent.CreatedBy = uid
 	}
 
@@ -352,8 +352,7 @@ func (s *customAgentService) checkSharedAgentKBScope(
 	}
 	updated := *existing
 	updated.Config = config
-	userID, _ := types.UserIDFromContext(ctx)
-	return checkAgentKBScopeShareable(ctx, s.kbService.GetKnowledgeBasesByIDsOnly, existing, &updated, userID)
+	return checkAgentKBScopeShareable(ctx, s.kbService.GetKnowledgeBasesByIDsOnly, existing, &updated, types.CallerFromContext(ctx).UserID)
 }
 
 // updateBuiltinAgent updates a built-in agent's configuration (but not basic info)
@@ -505,7 +504,7 @@ func (s *customAgentService) CopyAgent(ctx context.Context, id string) (*types.C
 	// The clone is owned by whoever ran the copy, not the original
 	// creator — same reasoning as CopyKnowledgeBase. Skip synthetic
 	// API-key users.
-	if uid, ok := types.UserIDFromContext(ctx); ok && !types.IsSyntheticUserID(uid) {
+	if uid := types.CallerFromContext(ctx).UserID; uid != "" && !types.IsSyntheticUserID(uid) {
 		newAgent.CreatedBy = uid
 	}
 
@@ -570,8 +569,13 @@ func (s *customAgentService) getSuggestedQuestions(
 		limit = suggestionMaxLimit
 	}
 
-	if err := types.AuthorizeTenantAPIKeyKnowledgeTargets(ctx, kbIDs, knowledgeIDs); err != nil {
+	if err := types.AuthorizeKnowledgeTargets(ctx, kbIDs, knowledgeIDs); err != nil {
 		return nil, err
+	}
+	for _, tagScope := range tagScopes {
+		if err := types.AuthorizeKnowledgeBaseIDs(ctx, tagScope.KnowledgeBaseID); err != nil {
+			return nil, err
+		}
 	}
 	scopeTagIDs := flattenTagScopeIDs(tagScopes)
 	if err := types.AuthorizeTenantAPIKeyOptionalTagIDs(ctx, scopeTagIDs); err != nil {
@@ -692,7 +696,7 @@ func (s *customAgentService) getSuggestedQuestions(
 	// explicitly selected KBs remain additive.
 	effectiveKBIDs = excludeSuggestionStrings(effectiveKBIDs, resolvedTags.KnowledgeBaseIDs)
 
-	filteredKBIDs, err := types.FilterKnowledgeBasesForTenantAPIKeyScope(ctx, kbIDs, effectiveKBIDs)
+	filteredKBIDs, err := types.FilterKnowledgeBaseScope(ctx, kbIDs, effectiveKBIDs)
 	if err != nil {
 		return nil, err
 	}

@@ -66,6 +66,12 @@ export default {
     }
   },
   system: {
+    dshRegistration: {
+      description: 'Select a workspace to manage its identity provider for DSH enterprise login.',
+      workspace: 'Workspace',
+      search: 'Search by workspace name or ID',
+      unregistered: 'This workspace has no registered identity provider.',
+    },
     title: 'System Information',
     sectionDescription: 'View system version information and user account configuration',
     loadingInfo: 'Loading information...',

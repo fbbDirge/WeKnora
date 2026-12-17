@@ -141,6 +141,10 @@ func (e *EvaluationService) Evaluation(ctx context.Context,
 	tenantID := types.MustTenantIDFromContext(ctx)
 	logger.Infof(ctx, "Tenant ID: %d", tenantID)
 
+	// The generated evaluation KB is deleted after the task. Keep the source
+	// binding so readers are checked against its current permissions.
+	sourceKnowledgeBaseID := knowledgeBaseID
+
 	// Handle knowledge base creation if not provided
 	if knowledgeBaseID == "" {
 		logger.Info(ctx, "No knowledge base ID provided, creating new knowledge base")
@@ -237,11 +241,12 @@ func (e *EvaluationService) Evaluation(ctx context.Context,
 	// Prepare evaluation detail with all parameters
 	detail := &types.EvaluationDetail{
 		Task: &types.EvaluationTask{
-			ID:        taskID,
-			TenantID:  tenantID,
-			DatasetID: datasetID,
-			Status:    types.EvaluationStatuePending,
-			StartTime: time.Now(),
+			ID:                    taskID,
+			TenantID:              tenantID,
+			DatasetID:             datasetID,
+			SourceKnowledgeBaseID: sourceKnowledgeBaseID,
+			Status:                types.EvaluationStatuePending,
+			StartTime:             time.Now(),
 		},
 		Params: &types.ChatManage{
 			PipelineRequest: types.PipelineRequest{

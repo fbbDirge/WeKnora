@@ -35,7 +35,11 @@ type TenantResponse struct {
 
 // NewTenantResponse converts a stored tenant into its HTTP response shape.
 func NewTenantResponse(ctx context.Context, tenant *types.Tenant) *TenantResponse {
-	return NewTenantResponseWithRole(tenant, RoleFromContext(ctx))
+	role := RoleFromContext(ctx)
+	if !CanViewIntegrationSecrets(ctx) {
+		role = types.TenantRoleViewer
+	}
+	return NewTenantResponseWithRole(tenant, role)
 }
 
 // NewTenantResponseWithRole converts a stored tenant using an explicit role

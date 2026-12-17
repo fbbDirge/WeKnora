@@ -3300,7 +3300,7 @@ func (s *Service) SetChannelKnowledgeBaseID(ctx context.Context, channel *IMChan
 		channel.KnowledgeBaseID = ""
 		return nil
 	}
-	if err := types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, kbID); err != nil {
+	if err := types.AuthorizeKnowledgeBaseIDs(ctx, kbID); err != nil {
 		return fmt.Errorf("knowledge base not found")
 	}
 	if s.kbService == nil {

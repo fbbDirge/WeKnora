@@ -29,7 +29,9 @@ type kbBatchLookup func(ctx context.Context, ids []string) ([]*types.KnowledgeBa
 func checkAgentKBScopeShareable(
 	ctx context.Context, lookup kbBatchLookup, before, after *types.CustomAgent, userID string,
 ) error {
-	if canShareAnyKB(ctx) {
+	_, restricted := types.KnowledgeBaseScopeIDs(ctx)
+	admin := canShareAnyKB(ctx)
+	if admin && !restricted {
 		return nil
 	}
 	previous := types.NewSharedAgentKBScope(before)
@@ -46,7 +48,10 @@ func checkAgentKBScopeShareable(
 			added = append(added, id)
 		}
 	}
-	if len(added) == 0 {
+	if types.AuthorizeKnowledgeBaseIDs(ctx, added...) != nil {
+		return ErrAgentKBScopeNotShareable
+	}
+	if len(added) == 0 || admin {
 		return nil
 	}
 	kbs, err := lookup(ctx, added)
@@ -57,6 +62,10 @@ func checkAgentKBScopeShareable(
 		// A KB of another workspace is outside an agent share's scope.
 		if kb == nil || kb.TenantID != after.TenantID {
 			continue
+		}
+		// A department's read-only grant cannot authorize sharing, even for its original creator.
+		if grant, restricted := types.DepartmentKBPermission(ctx, kb.ID); restricted && !grant.HasPermission(types.OrgRoleEditor) {
+			return ErrAgentKBScopeNotShareable
 		}
 		if kb.CreatorID == "" || kb.CreatorID != userID {
 			return ErrAgentKBScopeNotShareable
@@ -69,7 +78,7 @@ func checkAgentKBScopeShareable(
 // management is limited to full-access API keys.
 func canShareAnyKB(ctx context.Context) bool {
 	if scope, ok := types.TenantAPIKeyScopeFromContext(ctx); ok {
-		return scope.FullAccess
+		return scope.FullAccess && (scope.BoundUserID == "" || types.CallerFromContext(ctx).Role.HasPermission(types.TenantRoleAdmin))
 	}
-	return types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin)
+	return types.CallerFromContext(ctx).Role.HasPermission(types.TenantRoleAdmin)
 }

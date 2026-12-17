@@ -52,7 +52,7 @@ func TestFilterKnowledgeSearchScopesForAPIKey(t *testing.T) {
 		{TenantID: 1, KBID: "kb-1"},
 		{TenantID: 1, KBID: "kb-2"},
 	}
-	got := filterKnowledgeSearchScopesForAPIKey(ctx, scopes)
+	got := filterKnowledgeSearchScopesForRequest(ctx, scopes)
 	if len(got) != 1 || got[0].KBID != "kb-1" {
 		t.Fatalf("filtered scopes = %#v, want only kb-1", got)
 	}
@@ -64,7 +64,7 @@ func TestTenantAPIKeySearchScopesUsesCallerTenant(t *testing.T) {
 	})
 	ctx = context.WithValue(ctx, types.TenantIDContextKey, uint64(42))
 
-	scopes, restricted := tenantAPIKeySearchScopes(ctx)
+	scopes, restricted := requestKnowledgeSearchScopes(ctx)
 	if !restricted {
 		t.Fatal("expected restricted search scopes")
 	}

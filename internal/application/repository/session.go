@@ -18,12 +18,21 @@ type sessionRepository struct {
 	db *gorm.DB
 }
 
+// sessionOwnerPredicate receives a column name from the repository query and
+// binds the owner id as a parameter. Legacy ownerless rows are visible to web
+// users; API conversations must match the credential's exact owner.
+func sessionOwnerPredicate(column, ownerID string) string {
+	if types.IsAPISessionOwnerID(ownerID) {
+		return column + " = ?"
+	}
+	return fmt.Sprintf("(%s = ? OR %s IS NULL OR %s = '')", column, column, column)
+}
+
 func applySessionUserScope(db *gorm.DB, userID string) *gorm.DB {
 	if userID == "" {
 		return db
 	}
-	// Empty user_id rows are legacy/API-created tenant-level sessions.
-	return db.Where("(user_id = ? OR user_id IS NULL OR user_id = '')", userID)
+	return db.Where(sessionOwnerPredicate("user_id", userID), userID)
 }
 
 // NewSessionRepository creates a new session repository instance
@@ -194,7 +203,7 @@ func (r *sessionRepository) QueryPaged(
 		if q.Kind == types.SessionKindAssistant {
 			db = db.Where("s.user_id = ? AND s.user_id <> ''", q.UserID)
 		} else if q.UserID != "" {
-			db = db.Where("(s.user_id = ? OR s.user_id IS NULL OR s.user_id = '')", q.UserID)
+			db = db.Where(sessionOwnerPredicate("s.user_id", q.UserID), q.UserID)
 		}
 		// Skill image maintenance runs in a real session so its transcript can
 		// be read back, but it is not a conversation. Excluding it here rather
@@ -325,10 +334,7 @@ func (r *sessionRepository) SetPinned(
 	q := r.db.WithContext(ctx).
 		Model(&types.Session{}).
 		Where("tenant_id = ? AND id = ?", tenantID, id)
-	if userID != "" {
-		q = q.Where("(user_id = ? OR user_id IS NULL OR user_id = '')", userID)
-	}
-	res := q.Updates(updates)
+	res := applySessionUserScope(q, userID).Updates(updates)
 	return res.RowsAffected, res.Error
 }
 

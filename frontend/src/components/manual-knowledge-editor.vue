@@ -621,7 +621,7 @@ const loadKnowledgeBases = async (version: number) => {
 
     const ownKbs = chatResources.rawKnowledgeBases
     const list: KnowledgeBaseOption[] = ownKbs
-      .filter((item: any) => isDocumentKb(item.type))
+      .filter((item: any) => isDocumentKb(item.type) && item.department_permission !== 'viewer')
       .map((item: any) => ({ label: item.name, value: item.id }))
 
     // Knowledge bases shared to the user with write access (editor/admin)
@@ -645,13 +645,13 @@ const loadKnowledgeBases = async (version: number) => {
       const presetKbId = uiStore.manualEditorKBId
       if (presetKbId) {
         const exists = list.find((item) => item.value === presetKbId)
-        if (!exists) {
+        if (!exists && !chatResources.departmentRestricted) {
           kbOptions.value.unshift({
             label: t('manualEditor.labels.currentKnowledgeBase'),
             value: presetKbId,
           })
         }
-        form.kbId = presetKbId
+        form.kbId = exists || !chatResources.departmentRestricted ? presetKbId : ''
       } else {
         form.kbId = resolvePreferredKnowledgeBaseId(
           uiStore.manualEditorPreferredKbIds,
@@ -765,9 +765,7 @@ const initialize = async (version: number) => {
     await loadKnowledgeContent(version)
   } else {
     const presetKbId = uiStore.manualEditorKBId
-    if (presetKbId) {
-      form.kbId = presetKbId
-    } else {
+    if (!presetKbId) {
       // Re-resolve preferences against the loaded candidates (resetForm may have
       // left form.kbId empty; do not re-apply a preferred id missing from the list).
       form.kbId = resolvePreferredKnowledgeBaseId(

@@ -19,7 +19,7 @@ type fakeTenantAPIKeyRepo struct {
 }
 
 func TestTenantAPIKeyServiceCreateAPIKeyUsesSKPrefix(t *testing.T) {
-	ctx := context.Background()
+	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 42, UserID: "owner"})
 	repo := newFakeTenantAPIKeyRepo()
 	svc := NewTenantAPIKeyService(repo)
 
@@ -29,6 +29,9 @@ func TestTenantAPIKeyServiceCreateAPIKeyUsesSKPrefix(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("CreateAPIKey returned error: %v", err)
+	}
+	if result.APIKey.BoundUserID != "owner" {
+		t.Fatalf("default binding = %q, want owner", result.APIKey.BoundUserID)
 	}
 	if !strings.HasPrefix(result.Token, "sk-") {
 		t.Fatalf("created token = %q, want sk- prefix", result.Token)
@@ -40,6 +43,10 @@ func TestTenantAPIKeyServiceCreateAPIKeyUsesSKPrefix(t *testing.T) {
 
 func newFakeTenantAPIKeyRepo() *fakeTenantAPIKeyRepo {
 	return &fakeTenantAPIKeyRepo{byHash: map[string]*types.TenantAPIKey{}, nextID: 1}
+}
+
+func (r *fakeTenantAPIKeyRepo) IsActiveWorkspaceMember(_ context.Context, tenantID uint64, userID string) (bool, error) {
+	return (tenantID == 42 || tenantID == 7) && (userID == "owner" || userID == "editor"), nil
 }
 
 func (r *fakeTenantAPIKeyRepo) CreateAPIKey(_ context.Context, key *types.TenantAPIKey) error {
@@ -103,6 +110,9 @@ func (r *fakeTenantAPIKeyRepo) UpdateAPIKey(
 ) (*types.TenantAPIKey, error) {
 	for _, key := range r.byHash {
 		if key.ID == id && key.TenantIDValue() == tenantID && key.RevokedAt == nil {
+			if update.BoundUserID != "" {
+				key.BoundUserID = update.BoundUserID
+			}
 			key.Name = update.Name
 			key.FullAccess = update.FullAccess
 			key.KnowledgeBaseIDs = append(types.StringArray(nil), update.KnowledgeBaseIDs...)
@@ -118,7 +128,7 @@ func (r *fakeTenantAPIKeyRepo) UpdateAPIKey(
 // TestTenantAPIKeyServiceUpdateNormalizesConfiguration 验证通用更新的输入规范化。
 // 输入包含重复 ID/能力和 UTC+8 到期时间，输出应去重、清理名称并统一为 UTC。
 func TestTenantAPIKeyServiceUpdateNormalizesConfiguration(t *testing.T) {
-	ctx := context.Background()
+	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 42, UserID: "owner"})
 	repo := newFakeTenantAPIKeyRepo()
 	svc := NewTenantAPIKeyService(repo)
 	created, err := svc.CreateAPIKey(ctx, interfaces.TenantAPIKeyCreateRequest{
@@ -137,6 +147,9 @@ func TestTenantAPIKeyServiceUpdateNormalizesConfiguration(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("UpdateAPIKey returned error: %v", err)
+	}
+	if updated.BoundUserID != "owner" {
+		t.Fatalf("omitting the binding changed it to %q", updated.BoundUserID)
 	}
 	if updated.Name != "updated" {
 		t.Fatalf("name = %q, want updated", updated.Name)
@@ -230,7 +243,7 @@ func (r *fakeTenantAPIKeyRepo) UpdateAPIKeyLastUsed(_ context.Context, id uint64
 }
 
 func TestTenantAPIKeyServiceBackfillMissingKeyHashes(t *testing.T) {
-	ctx := context.Background()
+	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 42, UserID: "owner"})
 	repo := newFakeTenantAPIKeyRepo()
 	svc := NewTenantAPIKeyService(repo)
 
@@ -253,11 +266,21 @@ func TestTenantAPIKeyServiceBackfillMissingKeyHashes(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("backfilled = %d, want 1", n)
 	}
-	if _, err := svc.AuthenticateAPIKey(ctx, token); err != nil {
-		t.Fatalf("AuthenticateAPIKey after backfill returned error: %v", err)
+	if _, err := svc.AuthenticateAPIKey(ctx, token); !errors.Is(err, apprepo.ErrTenantAPIKeyNotFound) {
+		t.Fatalf("authentication before binding returned %v, want unbound key rejected", err)
+	}
+	ownerID := "owner"
+	bound, err := svc.UpdateAPIKey(ctx, interfaces.TenantAPIKeyUpdateRequest{
+		TenantID: 7, APIKeyID: legacy.ID, Name: legacy.Name, FullAccess: true, BoundUserID: &ownerID,
+	})
+	if err != nil || bound.BoundUserID != ownerID {
+		t.Fatalf("binding legacy key returned (%v, %v)", bound, err)
 	}
 	if n, err := svc.BackfillMissingKeyHashes(ctx); err != nil || n != 0 {
 		t.Fatalf("second BackfillMissingKeyHashes = (%d, %v), want (0, nil)", n, err)
+	}
+	if _, err := svc.AuthenticateAPIKey(ctx, token); err != nil {
+		t.Fatalf("authentication after binding the original key returned %v", err)
 	}
 }
 
@@ -274,7 +297,7 @@ func TestTenantAPIKeyServiceCreatesPlatformKeyWithoutTenant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateAPIKey returned error: %v", err)
 	}
-	if !created.APIKey.IsPlatform() || created.APIKey.TenantID != nil {
+	if !created.APIKey.IsPlatform() || created.APIKey.TenantID != nil || created.APIKey.BoundUserID != "" {
 		t.Fatalf("created key scope = %q tenant=%v, want platform with nil tenant", created.APIKey.ScopeType, created.APIKey.TenantID)
 	}
 	if created.APIKey.FullAccess {
@@ -294,7 +317,7 @@ func TestTenantAPIKeyServiceRejectsFullAccessPlatformKey(t *testing.T) {
 }
 
 func TestTenantAPIKeyServiceRevokeAPIKey(t *testing.T) {
-	ctx := context.Background()
+	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 42, UserID: "owner"})
 	repo := newFakeTenantAPIKeyRepo()
 	svc := NewTenantAPIKeyService(repo)
 
@@ -314,7 +337,7 @@ func TestTenantAPIKeyServiceRevokeAPIKey(t *testing.T) {
 }
 
 func TestTenantAPIKeyServiceAuthenticateThrottlesLastUsedUpdates(t *testing.T) {
-	ctx := context.Background()
+	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 42, UserID: "owner"})
 	repo := newFakeTenantAPIKeyRepo()
 	svc := NewTenantAPIKeyService(repo)
 
@@ -342,7 +365,7 @@ func TestTenantAPIKeyServiceAuthenticateThrottlesLastUsedUpdates(t *testing.T) {
 }
 
 func TestTenantAPIKeyServiceAuthenticateRejectsExpiredKey(t *testing.T) {
-	ctx := context.Background()
+	ctx := types.WithCaller(context.Background(), types.Caller{TenantID: 42, UserID: "owner"})
 	repo := newFakeTenantAPIKeyRepo()
 	svc := NewTenantAPIKeyService(repo)
 

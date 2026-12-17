@@ -208,7 +208,11 @@ func (s *AutomationService) ownerContext(ctx context.Context, a *types.Automatio
 	ctx = types.WithPrincipal(ctx, types.Principal{
 		Type: types.PrincipalWebUser, ID: a.OwnerUserID, ActingVia: types.AutomationActingVia(a.ID),
 	})
-	return ctx, nil
+	permissions, err := s.groups.GetUserScope(ctx, a.TenantID, a.OwnerUserID)
+	if err != nil {
+		return nil, err
+	}
+	return types.WithDepartmentKBScope(ctx, permissions), nil
 }
 
 // runOnce executes run, or continues it from its answered approval.

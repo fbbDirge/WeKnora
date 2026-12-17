@@ -732,7 +732,8 @@ func (h *InitializationHandler) getKnowledgeBaseForInitialization(ctx context.Co
 // let a KB creator do what the model settings page reserves for admins.
 func (h *InitializationHandler) canUpdateTenantModels(ctx context.Context) bool {
 	if scope, ok := types.TenantAPIKeyScopeFromContext(ctx); ok {
-		return scope.FullAccess || scope.HasCapability(types.APIKeyCapabilityManageModels)
+		return (scope.FullAccess || scope.HasCapability(types.APIKeyCapabilityManageModels)) &&
+			(scope.BoundUserID == "" || types.CallerFromContext(ctx).Role.HasPermission(types.TenantRoleAdmin))
 	}
 	if types.CallerFromContext(ctx).Role.HasPermission(types.TenantRoleAdmin) || types.IsSystemAdminFromContext(ctx) {
 		return true

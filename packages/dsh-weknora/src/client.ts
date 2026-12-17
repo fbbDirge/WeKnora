@@ -1,6 +1,7 @@
-/** Minimal WeKnora REST client: JSON endpoints plus the SSE chat streams. */
+/** WeKnora client for JSON endpoints, multipart file uploads and SSE chat streams. */
 
-import type { ResolvedConfig } from './config.ts'
+import { enterpriseApiRoot, type ResolvedConfig } from './config.ts'
+import type { EnterpriseWeknoraGrant, ToolRunContext, ToolServices } from './harness.ts'
 
 /** One retrieval hit, as returned by WeKnora's `SearchResult`. */
 export interface SearchResult {
@@ -29,19 +30,47 @@ export interface ChunkRecord {
   content?: string
   chunk_index?: number
   knowledge_id?: string
+  is_enabled?: boolean
+  content_revision?: number
+  index_status?: string
+  chunk_type?: string
   [key: string]: unknown
 }
 
-/** A document as returned by the by-name search and by `GET /knowledge/:id`. */
+/** A document as returned by the by-name search, `GET /knowledge-bases/:id/knowledge`, and `GET /knowledge/:id`. */
 export interface DocumentRecord {
   id?: string
   title?: string
+  type?: string
   file_name?: string
   file_type?: string
+  file_size?: number
+  parse_status?: string
+  enable_status?: string
+  error_message?: string
+  source?: string
   description?: string
   knowledge_base_id?: string
   knowledge_base_name?: string
+  metadata?: unknown
+  created_at?: string
+  updated_at?: string
   [key: string]: unknown
+}
+
+/** A page of documents plus its pagination envelope. */
+export interface DocumentPage {
+  documents: DocumentRecord[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** Metadata returned once WeKnora accepts a file for asynchronous parsing. */
+export interface UploadedDocument extends DocumentRecord {
+  id: string
+  parse_status?: string
+  file_size?: number
 }
 
 /** A page of chunks plus its pagination envelope. */
@@ -92,40 +121,110 @@ function reasonOf(body: string): string {
   try {
     const parsed = JSON.parse(body) as { error?: { message?: string } | string, message?: string }
     if (typeof parsed.error === 'string') return parsed.error
-    if (parsed.error?.message !== undefined) return parsed.error.message
-    if (parsed.message !== undefined) return parsed.message
+    if (typeof parsed.error?.message === 'string') return parsed.error.message
+    if (typeof parsed.message === 'string') return parsed.message
   } catch {
     // Fall through to the raw snippet: a proxy may answer with HTML.
   }
-  return snippet(body)
-}
-
-/**
- * Combine the caller's cancellation with this call's deadline. The tool body
- * must abort when the harness aborts, and a hung backend must not hold a turn
- * open forever.
- */
-function deadline(signal: AbortSignal, timeoutMs: number): AbortSignal {
-  return AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+  return body
 }
 
 export class WeknoraClient {
-  /**
-   * A knowledge-base-restricted API key rejects `resource_urls=public` with
-   * 403. After the first such refusal this client stays on handle mode so
-   * later calls do not pay the same round trip.
-   */
+  /** A restricted credential may only request resource handles. */
   private publicModeBlocked = false
+  private readonly baseUrl: string
+  private readonly leaseSignal: AbortSignal | undefined
+  private readonly grant: EnterpriseWeknoraGrant | undefined
 
-  constructor(private readonly config: ResolvedConfig) {}
+  constructor(private readonly config: ResolvedConfig, grant?: EnterpriseWeknoraGrant) {
+    if (config.authMode === 'enterprise-session') {
+      if (!grant || typeof grant.accessToken !== 'string' || !/^[A-Za-z0-9._~+/-]+=*$/.test(grant.accessToken)
+        || !Number.isSafeInteger(grant.expiresAt) || !(grant.signal instanceof AbortSignal)) {
+        throw new WeknoraApiError('A valid enterprise WeKnora authorization is required.')
+      }
+      // Parse failures can contain the raw URL. Report only the configuration problem.
+      try {
+        this.baseUrl = enterpriseApiRoot(grant.baseUrl)
+      } catch {
+        throw new WeknoraApiError('The enterprise Host returned an invalid WeKnora API root.')
+      }
+      if (config.baseUrl !== undefined && config.baseUrl !== this.baseUrl) {
+        throw new WeknoraApiError('The enterprise WeKnora API root does not match the configured baseUrl.')
+      }
+      // Keep this call bound to the authorized audience and token even if the
+      // service later updates its own account record.
+      this.grant = { baseUrl: this.baseUrl, accessToken: grant.accessToken, expiresAt: grant.expiresAt, signal: grant.signal }
+      this.assertActive()
+      const remaining = Math.max(1, Math.min(grant.expiresAt - Date.now(), 2_147_483_647))
+      this.leaseSignal = AbortSignal.any([grant.signal, AbortSignal.timeout(remaining)])
+    } else {
+      if (grant || !config.baseUrl) throw new WeknoraApiError('Invalid WeKnora API key configuration.')
+      this.baseUrl = config.baseUrl
+    }
+  }
 
-  private headers(): Record<string, string> {
+  /** A delegated client lives for exactly one tool call. */
+  static async forEnterprise(config: ResolvedConfig, ctx: ToolServices, exec: ToolRunContext): Promise<WeknoraClient> {
+    exec.signal.throwIfAborted()
+    if (!exec.agent) throw new WeknoraApiError('Enterprise WeKnora access requires an active DSH agent.')
+    const service = exec.agent.ctx?.get?.('enterpriseWeknora') ?? ctx.get?.('enterpriseWeknora')
+    if (!service) throw new WeknoraApiError('The enterprise WeKnora authorization service is unavailable.')
+    let grant: EnterpriseWeknoraGrant
+    try {
+      grant = await service.authorize(exec.agent, exec.signal)
+    } catch {
+      throw new WeknoraApiError('Enterprise WeKnora authorization failed. Check your enterprise session.')
+    }
+    return new WeknoraClient(config, grant)
+  }
+
+  /** A delegated client for one authenticated sidebar panel request in enterprise-session mode. */
+  static async forEnterprisePanel(config: ResolvedConfig, ctx: ToolServices, signal: AbortSignal): Promise<WeknoraClient> {
+    signal.throwIfAborted()
+    const service = ctx.get?.('enterpriseWeknora')
+    if (!service) throw new WeknoraApiError('企业知识库授权服务不可用，请确认已启用企业登录。', 503)
+    let grant: EnterpriseWeknoraGrant
+    try {
+      grant = await service.authorize({ ctx, session: { panel: 'weknora' } }, signal)
+    } catch (error) {
+      const status = typeof (error as { status?: unknown })?.status === 'number'
+        ? (error as { status: number }).status
+        : 401
+      const msg = error instanceof Error && error.message
+        ? error.message
+        : '企业知识库授权失败，请重新登录企业账号或检查知识库地址配置。'
+      throw new WeknoraApiError(msg, status)
+    }
+    return new WeknoraClient(config, grant)
+  }
+
+  private assertActive(): void {
+    if (this.grant && (this.grant.signal.aborted || this.grant.expiresAt <= Date.now())) {
+      throw new WeknoraApiError('The enterprise WeKnora authorization expired or was revoked.')
+    }
+  }
+
+  /** Include the grant lifetime while reading an upload as well as during the HTTP request. */
+  executionSignal(signal: AbortSignal): AbortSignal {
+    this.assertActive()
+    return this.leaseSignal ? AbortSignal.any([signal, this.leaseSignal]) : signal
+  }
+
+  private requestSignal(callerSignal: AbortSignal, timeoutMs: number): AbortSignal {
+    return AbortSignal.any([this.executionSignal(callerSignal), AbortSignal.timeout(timeoutMs)])
+  }
+
+  private headers(jsonBody = true): Record<string, string> {
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
       'Accept': 'application/json',
     }
-    if (this.config.apiKey !== undefined) headers['X-API-Key'] = this.config.apiKey
-    if (this.config.tenantId !== undefined) headers['X-Tenant-ID'] = this.config.tenantId
+    if (jsonBody) headers['Content-Type'] = 'application/json'
+    if (this.grant) {
+      headers.Authorization = `Bearer ${this.grant.accessToken}`
+    } else {
+      if (this.config.apiKey !== undefined) headers['X-API-Key'] = this.config.apiKey
+      if (this.config.tenantId !== undefined) headers['X-Tenant-ID'] = this.config.tenantId
+    }
     return headers
   }
 
@@ -134,7 +233,7 @@ export class WeknoraClient {
   }
 
   private url(path: string, query?: Record<string, string | number | undefined>): string {
-    const url = new URL(`${this.config.baseUrl}${path}`)
+    const url = new URL(`${this.baseUrl}${path}`)
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value))
     }
@@ -152,7 +251,7 @@ export class WeknoraClient {
 
   private async fetchJson<T>(
     path: string,
-    init: { method: 'GET' | 'POST', body?: unknown, query?: Record<string, string | number | undefined> },
+    init: { method: 'GET' | 'POST' | 'PUT' | 'DELETE', body?: unknown, query?: Record<string, string | number | undefined> },
     signal: AbortSignal,
   ): Promise<Envelope<T>> {
     try {
@@ -166,30 +265,76 @@ export class WeknoraClient {
 
   private async fetchJsonOnce<T>(
     path: string,
-    init: { method: 'GET' | 'POST', body?: unknown, query?: Record<string, string | number | undefined> },
+    init: { method: 'GET' | 'POST' | 'PUT' | 'DELETE', body?: unknown, query?: Record<string, string | number | undefined> },
     signal: AbortSignal,
   ): Promise<Envelope<T>> {
-    const url = this.url(path, init.query)
+    return this.sendForJson<T>(path, this.url(path, init.query), {
+      method: init.method,
+      headers: this.headers(),
+      ...init.body === undefined ? {} : { body: JSON.stringify(init.body) },
+    }, signal)
+  }
+
+  private async sendForJson<T>(
+    path: string,
+    url: string,
+    init: RequestInit,
+    signal: AbortSignal,
+  ): Promise<Envelope<T>> {
     let response: Response
+    let text: string
     try {
       response = await fetch(url, {
-        method: init.method,
-        headers: this.headers(),
-        ...init.body === undefined ? {} : { body: JSON.stringify(init.body) },
-        signal: deadline(signal, this.config.requestTimeoutMs),
+        ...init,
+        redirect: this.grant || this.config.apiKey ? 'manual' : init.redirect ?? 'follow',
+        signal: this.requestSignal(signal, this.config.requestTimeoutMs),
       })
+      text = await response.text()
     } catch (cause) {
-      throw new WeknoraApiError(`${init.method} ${path} failed: ${describeTransportFailure(cause, signal)}`)
+      const reason = this.redact(describeTransportFailure(cause, signal))
+      throw new WeknoraApiError(`${init.method} ${path} failed: ${reason}`)
     }
-    const text = await response.text()
     if (!response.ok) {
-      throw new WeknoraApiError(`${init.method} ${path} failed with HTTP ${response.status}: ${reasonOf(text)}`, response.status)
+      const reason = snippet(this.redact(reasonOf(text)))
+      throw new WeknoraApiError(`${init.method} ${path} failed with HTTP ${response.status}: ${reason}`, response.status)
     }
     try {
-      return JSON.parse(text) as Envelope<T>
+      return JSON.parse(text, this.grant ? (_key, value: unknown) =>
+        typeof value === 'string' ? this.redact(value) : value : undefined) as Envelope<T>
     } catch {
-      throw new WeknoraApiError(`${init.method} ${path} returned a non-JSON body: ${snippet(text)}`, response.status)
+      throw new WeknoraApiError(`${init.method} ${path} returned a non-JSON body: ${snippet(this.redact(text))}`, response.status)
     }
+  }
+
+  private redact(message: string): string {
+    const secret = this.grant?.accessToken ?? this.config.apiKey
+    return secret ? message.replaceAll(secret, '[redacted]') : message
+  }
+
+  /** Submit one file for indexing. Only the server decides whether this key can write to the KB. */
+  async uploadFile(
+    kbId: string,
+    file: Blob,
+    filename: string,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<UploadedDocument> {
+    const path = `/knowledge-bases/${encodeURIComponent(kbId)}/knowledge/file`
+    if (signal.aborted) throw new WeknoraApiError(`POST ${path} failed: the call was cancelled`)
+    const body = new FormData()
+    body.append('file', file, filename)
+    body.append('channel', 'api')
+    // Writes must not request public resource URLs or replay file bytes on a redirect.
+    const envelope = await this.sendForJson<UploadedDocument>(path, `${this.baseUrl}${path}`, {
+      method: 'POST', headers: this.headers(false), body, redirect: 'manual',
+    }, signal)
+    if (envelope?.success === false) {
+      const reason = reasonOf(JSON.stringify({ message: envelope.message, error: envelope.error }))
+      throw new WeknoraApiError(`POST ${path} rejected the upload: ${snippet(this.redact(reason))}`)
+    }
+    if (envelope?.success !== true || typeof envelope.data?.id !== 'string' || !envelope.data.id.trim()) {
+      throw new WeknoraApiError(`POST ${path} returned no confirmed document ID`)
+    }
+    return envelope.data
   }
 
   /** List the knowledge bases this credential can retrieve from. */
@@ -258,6 +403,194 @@ export class WeknoraClient {
     }
   }
 
+  /** List paginated documents inside one knowledge base. */
+  async listDocuments(
+    input: {
+      kbId: string
+      page: number
+      pageSize: number
+      keyword?: string
+      parseStatus?: string
+      sortBy?: 'created_at' | 'updated_at' | 'file_name'
+      sortOrder?: 'asc' | 'desc'
+    },
+    signal: AbortSignal,
+  ): Promise<DocumentPage> {
+    const envelope = await this.fetchJson<DocumentRecord[]>(
+      `/knowledge-bases/${encodeURIComponent(input.kbId)}/knowledge`,
+      {
+        method: 'GET',
+        query: {
+          page: input.page,
+          page_size: input.pageSize,
+          keyword: input.keyword || undefined,
+          parse_status: input.parseStatus || undefined,
+          sort_by: input.sortBy || undefined,
+          sort_order: input.sortOrder || undefined,
+        },
+      },
+      signal,
+    )
+    const documents = Array.isArray(envelope.data) ? envelope.data : []
+    return {
+      documents,
+      total: typeof envelope.total === 'number' ? envelope.total : documents.length,
+      page: typeof envelope.page === 'number' ? envelope.page : input.page,
+      pageSize: typeof envelope.page_size === 'number' ? envelope.page_size : input.pageSize,
+    }
+  }
+
+  /** Create a manual Markdown document in a knowledge base. */
+  async createManualDocument(
+    input: { kbId: string, title: string, content: string, status: 'draft' | 'publish' },
+    signal: AbortSignal,
+  ): Promise<DocumentRecord> {
+    const path = `/knowledge-bases/${encodeURIComponent(input.kbId)}/knowledge/manual`
+    const envelope = await this.sendForJson<DocumentRecord>(path, `${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({
+        title: input.title,
+        content: input.content,
+        status: input.status,
+        channel: 'api',
+      }),
+      redirect: 'manual',
+    }, signal)
+    if (envelope?.success === false) {
+      throw new WeknoraApiError(`POST ${path} failed: ${snippet(this.redact(reasonOf(JSON.stringify(envelope))))}`)
+    }
+    return envelope.data ?? {}
+  }
+
+  /** Update an existing manual Markdown document. */
+  async updateManualDocument(
+    input: { knowledgeId: string, title: string, content: string, status: 'draft' | 'publish' },
+    signal: AbortSignal,
+  ): Promise<DocumentRecord> {
+    const path = `/knowledge/manual/${encodeURIComponent(input.knowledgeId)}`
+    const envelope = await this.sendForJson<DocumentRecord>(path, `${this.baseUrl}${path}`, {
+      method: 'PUT',
+      headers: this.headers(),
+      body: JSON.stringify({
+        title: input.title,
+        content: input.content,
+        status: input.status,
+        channel: 'api',
+      }),
+      redirect: 'manual',
+    }, signal)
+    if (envelope?.success === false) {
+      throw new WeknoraApiError(`PUT ${path} failed: ${snippet(this.redact(reasonOf(JSON.stringify(envelope))))}`)
+    }
+    return envelope.data ?? {}
+  }
+
+  /** Create a knowledge document by fetching a remote URL. */
+  async createFromUrl(
+    input: { kbId: string, url: string, title?: string },
+    signal: AbortSignal,
+  ): Promise<DocumentRecord> {
+    const path = `/knowledge-bases/${encodeURIComponent(input.kbId)}/knowledge/url`
+    const envelope = await this.sendForJson<DocumentRecord>(path, `${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({
+        url: input.url,
+        ...(input.title ? { title: input.title } : {}),
+        channel: 'api',
+      }),
+      redirect: 'manual',
+    }, signal)
+    if (envelope?.success === false) {
+      throw new WeknoraApiError(`POST ${path} failed: ${snippet(this.redact(reasonOf(JSON.stringify(envelope))))}`)
+    }
+    return envelope.data ?? {}
+  }
+
+  /** Update a document's title and/or summary description. */
+  async updateDocument(
+    input: { knowledgeId: string, title?: string, description?: string },
+    signal: AbortSignal,
+  ): Promise<DocumentRecord> {
+    const path = `/knowledge/${encodeURIComponent(input.knowledgeId)}`
+    const body: Record<string, unknown> = {}
+    if (input.title !== undefined) body.title = input.title
+    if (input.description !== undefined) body.description = input.description
+    const envelope = await this.sendForJson<DocumentRecord>(path, `${this.baseUrl}${path}`, {
+      method: 'PUT',
+      headers: this.headers(),
+      body: JSON.stringify(body),
+      redirect: 'manual',
+    }, signal)
+    if (envelope?.success === false) {
+      throw new WeknoraApiError(`PUT ${path} failed: ${snippet(this.redact(reasonOf(JSON.stringify(envelope))))}`)
+    }
+    return envelope.data ?? {}
+  }
+
+  /** Trigger re-parsing of a knowledge document. */
+  async reparseDocument(knowledgeId: string, signal: AbortSignal): Promise<void> {
+    const path = `/knowledge/${encodeURIComponent(knowledgeId)}/reparse`
+    const envelope = await this.sendForJson<unknown>(path, `${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: '{}',
+      redirect: 'manual',
+    }, signal)
+    if (envelope?.success === false) {
+      throw new WeknoraApiError(`POST ${path} failed: ${snippet(this.redact(reasonOf(JSON.stringify(envelope))))}`)
+    }
+  }
+
+  /** Delete a knowledge document. */
+  async deleteDocument(knowledgeId: string, signal: AbortSignal): Promise<void> {
+    const path = `/knowledge/${encodeURIComponent(knowledgeId)}`
+    const envelope = await this.sendForJson<unknown>(path, `${this.baseUrl}${path}`, {
+      method: 'DELETE',
+      headers: this.headers(),
+      redirect: 'manual',
+    }, signal)
+    if (envelope?.success === false) {
+      throw new WeknoraApiError(`DELETE ${path} failed: ${snippet(this.redact(reasonOf(JSON.stringify(envelope))))}`)
+    }
+  }
+
+  /** Edit a single chunk's text or enabled status with optimistic revision check. */
+  async updateChunk(
+    input: { knowledgeId: string, chunkId: string, content?: string, isEnabled?: boolean, expectedRevision?: number },
+    signal: AbortSignal,
+  ): Promise<ChunkRecord> {
+    const path = `/chunks/${encodeURIComponent(input.knowledgeId)}/${encodeURIComponent(input.chunkId)}`
+    const body: Record<string, unknown> = {}
+    if (input.content !== undefined) body.content = input.content
+    if (input.isEnabled !== undefined) body.is_enabled = input.isEnabled
+    if (input.expectedRevision !== undefined) body.expected_revision = input.expectedRevision
+    const envelope = await this.sendForJson<ChunkRecord>(path, `${this.baseUrl}${path}`, {
+      method: 'PUT',
+      headers: this.headers(),
+      body: JSON.stringify(body),
+      redirect: 'manual',
+    }, signal)
+    if (envelope?.success === false) {
+      throw new WeknoraApiError(`PUT ${path} failed: ${snippet(this.redact(reasonOf(JSON.stringify(envelope))))}`)
+    }
+    return envelope.data ?? {}
+  }
+
+  /** Delete one chunk from a knowledge document. */
+  async deleteChunk(input: { knowledgeId: string, chunkId: string }, signal: AbortSignal): Promise<void> {
+    const path = `/chunks/${encodeURIComponent(input.knowledgeId)}/${encodeURIComponent(input.chunkId)}`
+    const envelope = await this.sendForJson<unknown>(path, `${this.baseUrl}${path}`, {
+      method: 'DELETE',
+      headers: this.headers(),
+      redirect: 'manual',
+    }, signal)
+    if (envelope?.success === false) {
+      throw new WeknoraApiError(`DELETE ${path} failed: ${snippet(this.redact(reasonOf(JSON.stringify(envelope))))}`)
+    }
+  }
+
   /** Create a conversation container to hold one or more asked questions. */
   async createSession(title: string, signal: AbortSignal): Promise<string> {
     const envelope = await this.fetchJson<{ id?: string }>('/sessions', {
@@ -296,34 +629,40 @@ export class WeknoraClient {
       ...input.webSearch ? { web_search_enabled: true } : {},
     }
     const open = async (): Promise<Response> => {
-      const combined = deadline(signal, this.config.chatTimeoutMs)
+      const combined = this.requestSignal(signal, this.config.chatTimeoutMs)
       try {
         return await fetch(this.url(path), {
           method: 'POST',
           headers: { ...this.headers(), Accept: 'text/event-stream' },
+          redirect: this.grant || this.config.apiKey ? 'manual' : 'follow',
           body: JSON.stringify(body),
           signal: combined,
         })
       } catch (cause) {
-        throw new WeknoraApiError(`POST ${path} failed: ${describeTransportFailure(cause, signal)}`)
+        throw new WeknoraApiError(`POST ${path} failed: ${this.redact(describeTransportFailure(cause, signal))}`)
       }
+    }
+    const responseError = async (response: Response): Promise<WeknoraApiError> => {
+      let reason: string
+      try {
+        reason = reasonOf(await response.text())
+      } catch (cause) {
+        reason = describeTransportFailure(cause, signal)
+      }
+      return new WeknoraApiError(`POST ${path} failed with HTTP ${response.status}: ${snippet(this.redact(reason))}`, response.status)
     }
     let response = await open()
     if (!response.ok) {
-      const text = await response.text()
-      const error = new WeknoraApiError(`POST ${path} failed with HTTP ${response.status}: ${reasonOf(text)}`, response.status)
+      const error = await responseError(response)
       if (!this.isPublicModeForbidden(error)) throw error
       this.publicModeBlocked = true
       response = await open()
-    }
-    if (!response.ok) {
-      const text = await response.text()
-      throw new WeknoraApiError(`POST ${path} failed with HTTP ${response.status}: ${reasonOf(text)}`, response.status)
+      if (!response.ok) throw await responseError(response)
     }
     if (response.body === null) {
       throw new WeknoraApiError(`POST ${path} returned no response body`)
     }
-    return await assembleStream(response.body, input.sessionId, path, signal)
+    return await assembleStream(response.body, input.sessionId, path, signal, message => this.redact(message))
   }
 }
 
@@ -356,6 +695,7 @@ async function assembleStream(
   sessionId: string,
   path: string,
   callerSignal: AbortSignal,
+  redact: (value: string) => string,
 ): Promise<StreamedAnswer> {
   const decoder = new TextDecoder()
   const reader = body.getReader()
@@ -372,7 +712,8 @@ async function assembleStream(
     if (payload === '' || payload === '[DONE]') return
     let event: StreamEvent
     try {
-      event = JSON.parse(payload) as StreamEvent
+      event = JSON.parse(payload, (key, value: unknown) =>
+        key !== 'response_type' && typeof value === 'string' ? redact(value) : value) as StreamEvent
     } catch {
       return
     }
@@ -416,7 +757,7 @@ async function assembleStream(
     if (!completed && buffer !== '') consumeLine(buffer.replace(/\r$/, ''))
   } catch (cause) {
     if (cause instanceof WeknoraApiError) throw cause
-    throw new WeknoraApiError(`POST ${path} stream failed: ${describeTransportFailure(cause, callerSignal)}`)
+    throw new WeknoraApiError(`POST ${path} stream failed: ${redact(describeTransportFailure(cause, callerSignal))}`)
   } finally {
     await reader.cancel().catch(() => undefined)
   }
@@ -429,5 +770,5 @@ async function assembleStream(
       + `${answer.join('').length} character(s) had streamed`)
   }
 
-  return { answer: answer.join(''), references, sessionId: resolvedSessionId, toolCalls }
+  return { answer: redact(answer.join('')), references, sessionId: resolvedSessionId, toolCalls }
 }

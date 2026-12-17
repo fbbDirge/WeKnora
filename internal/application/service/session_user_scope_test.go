@@ -521,3 +521,26 @@ type testListSessionsIMChannelSession struct {
 }
 
 func (testListSessionsIMChannelSession) TableName() string { return "im_channel_sessions" }
+
+func TestBoundKeyOnlyOpensSessionsWithTheCurrentBinding(t *testing.T) {
+	svc, db := newTestSessionService(t)
+	require.NoError(t, db.AutoMigrate(&testListSessionsIMChannelSession{}))
+	ctx := context.WithValue(testAPITenantKeyScopeContext(1, 10), types.TenantRoleContextKey, types.TenantRoleAdmin)
+	ctx = types.WithTenantAPIKeyScope(ctx, types.TenantAPIKeyScope{KeyID: 10, BoundUserID: "alice"})
+	owner := types.SessionOwnerIDFromContext(ctx)
+	for _, userID := range []string{"", types.SessionOwnerAPITenantKeyPrefix + "1:10", types.SessionOwnerAPITenantKeyPrefix + "1:10:bob", owner} {
+		session := &types.Session{TenantID: 1, UserID: userID, Title: "test session"}
+		require.NoError(t, db.Create(session).Error)
+		_, err := svc.GetSession(ctx, session.ID)
+		if userID == owner {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, apperrors.ErrSessionNotFound)
+		}
+	}
+	list, err := svc.ListSessions(ctx, &types.SessionListQuery{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, list.Total)
+	_, err = svc.ListSessions(ctx, &types.SessionListQuery{Source: types.SessionSourceAPI})
+	require.Error(t, err)
+}

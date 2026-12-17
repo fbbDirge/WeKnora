@@ -55,6 +55,10 @@ func (s *reparseRouteKnowledge) ReparseKnowledge(
 	return s.GetKnowledgeByIDOnly(ctx, id)
 }
 
+func (s *reparseRouteKnowledge) ListKnowledgeByKnowledgeBaseID(_ context.Context, kbID string) ([]*types.Knowledge, error) {
+	return []*types.Knowledge{{ID: "doc", KnowledgeBaseID: kbID, TenantID: 7}}, nil
+}
+
 type reparseRouteKB struct {
 	interfaces.KnowledgeBaseService
 }

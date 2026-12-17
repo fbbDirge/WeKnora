@@ -80,6 +80,8 @@ type fakeKBRepo struct {
 	createErr error
 }
 
+func (*fakeKBRepo) CopyKnowledgeFolders(context.Context, uint64, string, string) error { return nil }
+
 func (r *fakeKBRepo) UpdateKnowledgeBaseGeneratedProfile(
 	_ context.Context, id string, profile *types.KnowledgeBaseProfile,
 ) error {

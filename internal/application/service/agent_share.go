@@ -159,6 +159,7 @@ func (s *agentShareService) sharedAgentInfo(
 	}
 	if share.Agent != nil {
 		types.ApplyBuiltinAgentLocalization(ctx, share.Agent)
+		info.Agent = types.VisibleAgentKnowledgeScope(ctx, share.Agent)
 	}
 	if share.Organization != nil {
 		info.OrgName = share.Organization.Name

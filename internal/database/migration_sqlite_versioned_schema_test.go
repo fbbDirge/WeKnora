@@ -19,6 +19,9 @@ import (
 // 000063 knowledge multi-tags, 000093 browser authorization, 000103 message
 // artifacts.
 var versionedSQLiteTables = []string{
+	"dsh_connections",
+	"dsh_member_mappings",
+	"knowledge_folders",
 	"memory_extraction_sessions",
 	"task_pending_ops",
 	"task_dead_letters",
@@ -48,11 +51,19 @@ var versionedSQLiteTables = []string{
 	"session_sandbox_assignments",
 	"sandbox_user_machines",
 	"credential_vault_items",
+	"permission_groups",
+	"permission_group_members",
+	"permission_group_grants",
+	"workspace_permission_policies",
+	"knowledge_base_permission_policies",
+	"knowledge_base_member_grants",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
 // versioned migrations add and the SQLite baseline was missing.
 var versionedSQLiteColumns = map[string][]string{
+	"dsh_connections":       {"owner_activation_allowed"},                                  // 000058
+	"tenant_api_keys":       {"bound_user_id"},                                             // 000055
 	"automations":           {"model_id"},                                                  // 000049
 	"automation_runs":       {"execution_duration_ms"},                                     // 000048
 	"model_catalog_configs": {"version", "overlay", "history", "updated_by", "updated_at"}, // 000031
@@ -89,7 +100,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 53
+const expectedSQLiteMigrationVersion = 59
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
@@ -155,6 +166,10 @@ func TestSQLiteMigrationsUpgradeV4PreservesData(t *testing.T) {
 	require.False(t, dirtyBefore)
 	_, err := db.Exec("INSERT INTO tenants (name, business) VALUES (?, ?)", "upgrade-sentinel", "migration-test")
 	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO tenant_api_keys (scope_type, tenant_id, name, key_hash) VALUES
+		('tenant', (SELECT id FROM tenants WHERE business = 'migration-test'), 'legacy', 'legacy-workspace'),
+		('platform', NULL, 'legacy', 'legacy-platform')`)
+	require.NoError(t, err)
 	_, err = db.Exec(
 		"INSERT INTO knowledges (id, tenant_id, knowledge_base_id, type, title, source, tag_id) "+
 			"VALUES (?, 1, ?, 'document', 'tagged-doc', 'manual', ?)",
@@ -189,6 +204,10 @@ func TestSQLiteMigrationsUpgradeV4PreservesData(t *testing.T) {
 	var sentinelName string
 	require.NoError(t, db.QueryRow("SELECT name FROM tenants WHERE business = ?", "migration-test").Scan(&sentinelName))
 	require.Equal(t, "upgrade-sentinel", sentinelName)
+	var unboundKeys int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM tenant_api_keys
+		WHERE key_hash IN ('legacy-workspace', 'legacy-platform') AND bound_user_id = ''`).Scan(&unboundKeys))
+	require.Equal(t, 2, unboundKeys)
 
 	var relationCount int
 	require.NoError(t, db.QueryRow(

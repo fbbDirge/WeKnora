@@ -7,7 +7,8 @@
       # Quoted because YAML reserves a leading '@' in plain scalars.
       name: "@wxg-prc-cpg/dsh-weknora"
       config:
-        baseUrl: !!js process.env.WEKNORA_BASE_URL ?? 'http://localhost:8080/api/v1'
+        authMode: !!js "process.env.WEKNORA_AUTH_MODE ?? (!process.env.WEKNORA_API_KEY && (process.env.DSH_ENTERPRISE_WEKNORA_PROFILE_MODE === 'employee' || process.env.DSH_ENTERPRISE_WEKNORA_BINDING || process.env.DSH_ENTERPRISE_MARKET_BINDING) ? 'enterprise-session' : 'api-key')"
+        baseUrl: !!js process.env.WEKNORA_BASE_URL
         apiKey: !!js process.env.WEKNORA_API_KEY
         knowledgeBaseIds: !!js (process.env.WEKNORA_KNOWLEDGE_BASE_IDS ?? '').split(',').filter(Boolean)
         agentId: !!js process.env.WEKNORA_AGENT_ID

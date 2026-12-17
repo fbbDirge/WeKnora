@@ -1395,6 +1395,10 @@ export default {
     tagUpdateSuccess: '태그 업데이트 성공',
     tagEditDialogHeading: '태그 편집',
     folderTree: {
+      create: '새 폴더',
+      createSuccess: '폴더를 만들었습니다',
+      createFailed: '폴더를 만들 수 없습니다',
+      invalidName: '폴더 이름 하나를 입력하세요. 구분 기호, 이름 끝의 마침표와 경로 길이를 확인하세요.',
       totalDocuments: '전체 문서 {count}개',
       countHint: '현재 폴더 문서 {direct}개, 하위 폴더 포함 {total}개',
       filteredCount: '일치하는 문서 {count}개',

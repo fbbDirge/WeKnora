@@ -98,7 +98,8 @@ func loadSessionForRead(
 	tenantID uint64,
 	ownerID, sessionID string,
 ) (*types.Session, error) {
-	isAdmin := types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin)
+	_, apiKey := types.TenantAPIKeyScopeFromContext(ctx)
+	isAdmin := !apiKey && types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin)
 
 	session, err := repo.Get(ctx, tenantID, ownerID, sessionID)
 	if err == nil {
@@ -418,7 +419,8 @@ func (s *sessionService) ListSessions(
 	if query.Kind == types.SessionKindAssistant {
 		query.UserID = types.SessionOwnerIDFromContext(ctx)
 	} else if types.SessionListSourceRequiresAdmin(query.Source) {
-		if !types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin) {
+		_, apiKey := types.TenantAPIKeyScopeFromContext(ctx)
+		if apiKey || !types.TenantRoleFromContext(ctx).HasPermission(types.TenantRoleAdmin) {
 			return nil, apperrors.NewForbiddenError(
 				"listing channel sessions requires tenant admin or owner role",
 			)

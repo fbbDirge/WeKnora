@@ -67,7 +67,8 @@ type TenantListResponse struct {
 	} `json:"data"`
 }
 
-// TenantAPIKeyRole is the tenant RBAC role bound to a revocable API key.
+// TenantAPIKeyRole is retained for compatibility with older API clients.
+// Workspace API keys use the live role of their bound member.
 type TenantAPIKeyRole string
 
 const (
@@ -80,6 +81,7 @@ const (
 type TenantAPIKey struct {
 	ID               uint64           `json:"id"`
 	TenantID         uint64           `json:"tenant_id"`
+	BoundUserID      string           `json:"bound_user_id,omitempty"` // Empty for platform keys and unbound legacy keys.
 	ScopeType        string           `json:"scope_type"`
 	Name             string           `json:"name"`
 	APIKey           string           `json:"api_key"`
@@ -95,6 +97,7 @@ type TenantAPIKey struct {
 
 // CreateTenantAPIKeyRequest creates a revocable tenant API key.
 type CreateTenantAPIKeyRequest struct {
+	BoundUserID      string           `json:"bound_user_id,omitempty"` // Defaults to the calling member when omitted.
 	Name             string           `json:"name"`
 	Role             TenantAPIKeyRole `json:"role,omitempty"`
 	FullAccess       bool             `json:"full_access,omitempty"`
@@ -105,6 +108,7 @@ type CreateTenantAPIKeyRequest struct {
 
 // UpdateTenantAPIKeyRequest replaces an existing tenant API key's configurable attributes.
 type UpdateTenantAPIKeyRequest struct {
+	BoundUserID      string   `json:"bound_user_id,omitempty"` // Omit to keep the existing binding.
 	Name             string   `json:"name"`
 	FullAccess       bool     `json:"full_access"`
 	KnowledgeBaseIDs []string `json:"knowledge_base_ids"`

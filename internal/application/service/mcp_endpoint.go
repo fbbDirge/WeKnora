@@ -247,22 +247,19 @@ func (s *mcpEndpointService) RotateToken(
 // the existing endpoint's authority.
 func requireKeyCoversEndpoint(ctx context.Context, ep *types.MCPEndpoint) error {
 	scope, ok := types.TenantAPIKeyScopeFromContext(ctx)
-	if !ok || scope.FullAccess {
+	if !ok {
 		return nil
 	}
-	if len(scope.KnowledgeBaseIDs) > 0 {
+	if _, restricted := types.KnowledgeBaseScopeIDs(ctx); restricted {
 		if len(ep.KnowledgeBaseIDs) == 0 {
 			return apperrors.NewForbiddenError("this API key may only create endpoints limited to its knowledge bases")
 		}
-		allowed := make(map[string]bool, len(scope.KnowledgeBaseIDs))
-		for _, id := range scope.KnowledgeBaseIDs {
-			allowed[id] = true
+		if err := types.AuthorizeKnowledgeBaseIDs(ctx, ep.KnowledgeBaseIDs...); err != nil {
+			return err
 		}
-		for _, id := range ep.KnowledgeBaseIDs {
-			if !allowed[id] {
-				return apperrors.NewForbiddenError("knowledge base is outside this API key's scope: " + id)
-			}
-		}
+	}
+	if scope.FullAccess {
+		return nil
 	}
 	for _, capability := range types.MCPEndpointCapabilitiesForTools(ep.Tools) {
 		if !scope.HasCapability(types.APIKeyCapability(capability)) {

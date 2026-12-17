@@ -450,6 +450,58 @@ func (g *rbacGuards) OwnedKBOrAdmin() gin.HandlerFunc {
 	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.kbCreator, g.cfg)
 }
 
+// CanEditKB permits workspace members with department/KB editor (or KB admin)
+// grants to mutate content inside the target KB (:id): upload files/URLs/manual
+// docs, create/rename folders, reparse, manage FAQ entries, and manage tags.
+func (g *rbacGuards) CanEditKB() gin.HandlerFunc {
+	owner := g.OwnedKBOrAdmin()
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		caller := types.CallerFromContext(ctx)
+		if types.CanEditDepartmentKB(ctx, caller.TenantID, c.Param("id")) {
+			c.Next()
+			return
+		}
+		owner(c)
+	}
+}
+
+// CanUploadKnowledge delegates to CanEditKB.
+func (g *rbacGuards) CanUploadKnowledge() gin.HandlerFunc {
+	return g.CanEditKB()
+}
+
+// CanManageKB permits single-KB admins (without global workspace admin rights)
+// to manage that specific KB (:id): settings, rebuild index, activity, sharing,
+// and deletion.
+func (g *rbacGuards) CanManageKB() gin.HandlerFunc {
+	owner := g.OwnedKBOrAdmin()
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		caller := types.CallerFromContext(ctx)
+		if types.CanManageDepartmentKB(ctx, caller.TenantID, c.Param("id")) {
+			c.Next()
+			return
+		}
+		owner(c)
+	}
+}
+
+// CanClearKBContents permits workspace Admins+ or explicit single-KB admins to
+// clear all contents of a knowledge base.
+func (g *rbacGuards) CanClearKBContents() gin.HandlerFunc {
+	admin := g.Admin()
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		caller := types.CallerFromContext(ctx)
+		if types.CanManageDepartmentKB(ctx, caller.TenantID, c.Param("id")) {
+			c.Next()
+			return
+		}
+		admin(c)
+	}
+}
+
 // OwnedKBOrAdminFromKbIDParam is the same matrix as OwnedKBOrAdmin but
 // addresses the KB via :kbId (used by /initialization/* routes). KB
 // configuration changes — picking the embedding/parser/storage
@@ -459,6 +511,21 @@ func (g *rbacGuards) OwnedKBOrAdminFromKbIDParam() gin.HandlerFunc {
 	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.kbCreatorFromKbIDParam, g.cfg)
 }
 
+// CanManageKBFromKbIDParam permits single-KB admins to update initialization
+// configuration for the KB addressed by :kbId.
+func (g *rbacGuards) CanManageKBFromKbIDParam() gin.HandlerFunc {
+	owner := g.OwnedKBOrAdminFromKbIDParam()
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		caller := types.CallerFromContext(ctx)
+		if types.CanManageDepartmentKB(ctx, caller.TenantID, c.Param("kbId")) {
+			c.Next()
+			return
+		}
+		owner(c)
+	}
+}
+
 // OwnedAgentOrAdmin: same shape as OwnedKBOrAdmin but for CustomAgent.
 // Built-in agents (IsBuiltin=true) are tenant-owned; their creator
 // lookup returns "" and only Admin+ may mutate them.
@@ -466,12 +533,34 @@ func (g *rbacGuards) OwnedAgentOrAdmin() gin.HandlerFunc {
 	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.agentCreator, g.cfg)
 }
 
-// OwnedKnowledgeKBOrAdmin: per-knowledge mutations (update / delete /
+// OwnedKnowledgeKBOrAdmin: per-knowledge mutations (update /
 // reparse / image edit) — the URL :id is a knowledge id, the lookup
 // walks it back to the owning KB's CreatorID. Same "creator OR Admin+"
 // rule as OwnedKBOrAdmin, just one chain hop deeper. PR 5 (#1303).
 func (g *rbacGuards) OwnedKnowledgeKBOrAdmin() gin.HandlerFunc {
 	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.knowledgeKBCreator, g.cfg)
+}
+
+// CanEditKnowledge permits department/KB editors (and KB admins) to mutate or
+// delete documents (:id) belonging to a KB granted to them.
+func (g *rbacGuards) CanEditKnowledge() gin.HandlerFunc {
+	owner := g.OwnedKnowledgeKBOrAdmin()
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		if types.DepartmentKBRestricted(ctx) && g.knowledgeService != nil {
+			knowledge, err := g.knowledgeService.GetKnowledgeByIDOnly(ctx, c.Param("id"))
+			if err == nil && knowledge != nil && types.CanEditDepartmentKB(ctx, knowledge.TenantID, knowledge.KnowledgeBaseID) {
+				c.Next()
+				return
+			}
+		}
+		owner(c)
+	}
+}
+
+// CanDeleteKnowledge delegates to CanEditKnowledge.
+func (g *rbacGuards) CanDeleteKnowledge() gin.HandlerFunc {
+	return g.CanEditKnowledge()
 }
 
 // OwnedChunkKBOrAdmin: chunk mutations addressed via :knowledge_id.
@@ -485,6 +574,23 @@ func (g *rbacGuards) OwnedChunkKBOrAdmin() gin.HandlerFunc {
 	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.chunkKBCreator, g.cfg)
 }
 
+// CanEditChunk permits department/KB editors to edit/delete/revert chunks
+// addressed via :knowledge_id.
+func (g *rbacGuards) CanEditChunk() gin.HandlerFunc {
+	owner := g.OwnedChunkKBOrAdmin()
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		if types.DepartmentKBRestricted(ctx) && g.knowledgeService != nil {
+			knowledge, err := g.knowledgeService.GetKnowledgeByIDOnly(ctx, c.Param("knowledge_id"))
+			if err == nil && knowledge != nil && types.CanEditDepartmentKB(ctx, knowledge.TenantID, knowledge.KnowledgeBaseID) {
+				c.Next()
+				return
+			}
+		}
+		owner(c)
+	}
+}
+
 // OwnedChunkKBOrAdminFromChunkID: chunk mutations addressed via :id
 // (the chunk's own id, no knowledge id in the URL). Used by
 // chunks.DELETE("/by-id/:id/questions"). Same OwnedKBOrAdmin matrix
@@ -495,11 +601,52 @@ func (g *rbacGuards) OwnedChunkKBOrAdminFromChunkID() gin.HandlerFunc {
 	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.chunkKBCreatorFromID, g.cfg)
 }
 
+// CanEditChunkFromChunkID permits department/KB editors to mutate generated
+// questions addressed via chunk :id.
+func (g *rbacGuards) CanEditChunkFromChunkID() gin.HandlerFunc {
+	owner := g.OwnedChunkKBOrAdminFromChunkID()
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		if types.DepartmentKBRestricted(ctx) && g.chunkService != nil {
+			chunk, err := g.chunkService.GetChunkByIDOnly(ctx, c.Param("id"))
+			if err == nil && chunk != nil {
+				kbID := chunk.KnowledgeBaseID
+				tenantID := chunk.TenantID
+				if kbID == "" && chunk.KnowledgeID != "" && g.knowledgeService != nil {
+					if knowledge, kErr := g.knowledgeService.GetKnowledgeByIDOnly(ctx, chunk.KnowledgeID); kErr == nil && knowledge != nil {
+						kbID = knowledge.KnowledgeBaseID
+						tenantID = knowledge.TenantID
+					}
+				}
+				if kbID != "" && types.CanEditDepartmentKB(ctx, tenantID, kbID) {
+					c.Next()
+					return
+				}
+			}
+		}
+		owner(c)
+	}
+}
+
 // OwnedWikiKBOrAdmin: wiki page CRUD and maintenance ops. Wiki routes
 // use :kb_id directly so the lookup is a single hop into the KB
 // service — no knowledge chain. Same matrix as OwnedKBOrAdmin.
 func (g *rbacGuards) OwnedWikiKBOrAdmin() gin.HandlerFunc {
 	return middleware.RequireOwnershipOrRole(types.TenantRoleAdmin, g.wikiKBCreator, g.cfg)
+}
+
+// CanEditWikiKB permits department/KB editors to edit wiki content under :kb_id.
+func (g *rbacGuards) CanEditWikiKB() gin.HandlerFunc {
+	owner := g.OwnedWikiKBOrAdmin()
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		caller := types.CallerFromContext(ctx)
+		if types.CanEditDepartmentKB(ctx, caller.TenantID, c.Param("kb_id")) {
+			c.Next()
+			return
+		}
+		owner(c)
+	}
 }
 
 // Tenant-access guards. Distinct from the role guards above: these

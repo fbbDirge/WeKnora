@@ -33,7 +33,7 @@
           <h2>{{ $t('integrations.api.title') }}</h2>
           <p class="section-description">{{ $t('integrations.api.subtitle') }}</p>
         </div>
-        <ApiIntegrationSettings />
+        <ApiIntegrationSettings :key="authStore.effectiveTenantId ?? undefined" />
       </div>
 
       <div v-if="tab === 'mcpserver'" class="section">
@@ -53,6 +53,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import { useRoute } from 'vue-router'
 import IMChannelPanel from '@/components/IMChannelPanel.vue'
 import AgentEmbedChannelPanel from '@/components/AgentEmbedChannelPanel.vue'
@@ -64,6 +65,7 @@ import CliIntegrationLanding from '@/views/integrations/CliIntegrationLanding.vu
 import type { IntegrationTab } from '@/config/integrations'
 import { docsUrl } from '@/utils/docsUrl'
 
+const authStore = useAuthStore()
 const filterAgentId = ref('')
 
 defineProps<{

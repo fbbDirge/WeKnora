@@ -181,9 +181,16 @@ func (h *KnowledgeBaseHandler) buildKBListResponse(
 				view = v
 			}
 		}
-		out = append(out, buildKBResponse(kb, view, nil))
+		out = append(out, buildKBResponse(kb, view, departmentKBExtras(ctx, kb.ID)))
 	}
 	return out
+}
+
+func departmentKBExtras(ctx context.Context, kbID string) map[string]interface{} {
+	if permission, restricted := types.DepartmentKBPermission(ctx, kbID); restricted && permission.IsValid() {
+		return map[string]interface{}{"department_permission": permission}
+	}
+	return nil
 }
 
 // sharedKBRow projects a SharedKnowledgeBaseInfo into a response payload
@@ -325,7 +332,8 @@ type KnowledgeBaseView struct {
 	VectorStoreStatus     string `json:"vector_store_status,omitempty"`
 	// MyPermission is the caller's role on a knowledge base shared from
 	// another workspace; GET /knowledge-bases/{id} sets it.
-	MyPermission string `json:"my_permission,omitempty" enums:"admin,editor,viewer" extensions:"x-agent"`
+	MyPermission         string `json:"my_permission,omitempty" enums:"admin,editor,viewer" extensions:"x-agent"`
+	DepartmentPermission string `json:"department_permission,omitempty" enums:"editor,viewer"`
 }
 
 // HybridSearchResponse is the hybrid-search body. meta is set only when the
@@ -475,6 +483,10 @@ func (h *KnowledgeBaseHandler) HybridSearch(c *gin.Context) {
 // @Router       /knowledge-bases [post]
 func (h *KnowledgeBaseHandler) CreateKnowledgeBase(c *gin.Context) {
 	ctx := c.Request.Context()
+	if types.DepartmentKBRestricted(ctx) {
+		_ = c.Error(apperrors.NewForbiddenError("Only workspace administrators can create knowledge bases when permission groups are enabled"))
+		return
+	}
 
 	logger.Info(ctx, "Start creating knowledge base")
 
@@ -593,7 +605,7 @@ func (h *KnowledgeBaseHandler) GetKnowledgeBase(c *gin.Context) {
 	}
 	tenantID := c.GetUint64(types.TenantIDContextKey.String())
 	storeView := h.resolveKBStoreView(c.Request.Context(), kb, tenantID)
-	var extras map[string]interface{}
+	extras := departmentKBExtras(c.Request.Context(), kb.ID)
 	if kb.TenantID != tenantID && permission != "" {
 		// Include my_permission in data so frontend can show role (e.g. "只读") instead of "--" for agent-visible KBs
 		extras = map[string]interface{}{"my_permission": permission}
@@ -640,7 +652,7 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 			return
 		}
 		kbs = filterKnowledgeBasesForSharedAgent(kbs, agent)
-		kbs = filterKnowledgeBasesForAPIKeyScope(ctx, kbs)
+		kbs = filterKnowledgeBasesForRequest(ctx, kbs)
 
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
@@ -667,22 +679,21 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 	// or "others" — they fall out of both filters cleanly.
 	creatorFilter := strings.ToLower(strings.TrimSpace(c.Query("creator")))
 	if creatorFilter == "mine" || creatorFilter == "others" {
-		callerUserID, _ := c.Get(types.UserIDContextKey.String())
-		callerUserIDStr, _ := callerUserID.(string)
+		callerUserID := middleware.KBAccessRequest(c).Caller.UserID
 		filtered := make([]*types.KnowledgeBase, 0, len(kbs))
 		for _, kb := range kbs {
 			if kb.CreatorID == "" {
 				continue
 			}
-			if creatorFilter == "mine" && kb.CreatorID == callerUserIDStr {
+			if creatorFilter == "mine" && kb.CreatorID == callerUserID {
 				filtered = append(filtered, kb)
-			} else if creatorFilter == "others" && kb.CreatorID != callerUserIDStr {
+			} else if creatorFilter == "others" && kb.CreatorID != callerUserID {
 				filtered = append(filtered, kb)
 			}
 		}
 		kbs = filtered
 	}
-	kbs = filterKnowledgeBasesForAPIKeyScope(ctx, kbs)
+	kbs = filterKnowledgeBasesForRequest(ctx, kbs)
 
 	// Get share counts for all knowledge bases
 	if len(kbs) > 0 && h.kbShareService != nil {
@@ -709,20 +720,22 @@ func (h *KnowledgeBaseHandler) ListKnowledgeBases(c *gin.Context) {
 	enrichKBCreatorNames(ctx, h.userService, kbs)
 
 	callerTenantID := c.GetUint64(types.TenantIDContextKey.String())
+	departmentRestricted := types.DepartmentKBRestricted(ctx)
 	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    h.buildKBListResponse(ctx, kbs, callerTenantID),
+		"success":               true,
+		"department_restricted": departmentRestricted,
+		"data":                  h.buildKBListResponse(ctx, kbs, callerTenantID),
 	})
 }
 
-func filterKnowledgeBasesForAPIKeyScope(ctx context.Context, kbs []*types.KnowledgeBase) []*types.KnowledgeBase {
-	scope, ok := types.TenantAPIKeyScopeFromContext(ctx)
-	if !ok || len(scope.KnowledgeBaseIDs) == 0 {
+func filterKnowledgeBasesForRequest(ctx context.Context, kbs []*types.KnowledgeBase) []*types.KnowledgeBase {
+	allowed := requestAllowedKBSet(ctx)
+	if allowed == nil {
 		return kbs
 	}
 	filtered := make([]*types.KnowledgeBase, 0, len(kbs))
 	for _, kb := range kbs {
-		if kb != nil && scope.AllowsKnowledgeBase(kb.ID) {
+		if kb != nil && allowed[kb.ID] {
 			filtered = append(filtered, kb)
 		}
 	}
@@ -1637,6 +1650,10 @@ func (h *KnowledgeBaseHandler) CopyKnowledgeBase(c *gin.Context) {
 // @Router       /knowledge-bases/{id}/duplicate [post]
 func (h *KnowledgeBaseHandler) DuplicateKnowledgeBase(c *gin.Context) {
 	ctx := c.Request.Context()
+	if types.DepartmentKBRestricted(ctx) {
+		_ = c.Error(apperrors.NewForbiddenError("Only workspace administrators can create knowledge bases when permission groups are enabled"))
+		return
+	}
 	sourceID := c.Param("id")
 	if sourceID == "" {
 		c.Error(apperrors.NewBadRequestError("Knowledge base ID cannot be empty"))
@@ -1726,6 +1743,12 @@ func (h *KnowledgeBaseHandler) GetKBCloneProgress(c *gin.Context) {
 		return
 	}
 
+	if progress != nil {
+		if err := types.AuthorizeKnowledgeBaseIDs(ctx, progress.SourceID, progress.TargetID); err != nil {
+			_ = c.Error(err)
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    progress,

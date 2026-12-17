@@ -66,6 +66,12 @@ export default {
     }
   },
   system: {
+    dshRegistration: {
+      description: '選擇工作空間，管理該空間用於 DSH 企業登入的身分來源。',
+      workspace: '工作空間',
+      search: '依空間名稱或 ID 搜尋',
+      unregistered: '此空間尚未登記企業身分來源。',
+    },
     title: '系統資訊',
     sectionDescription: '查看系統版本資訊和使用者帳戶設定',
     loadingInfo: '正在載入資訊...',

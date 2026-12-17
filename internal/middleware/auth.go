@@ -130,8 +130,21 @@ func Auth(
 	memberService interfaces.TenantMemberService,
 	apiKeyService interfaces.TenantAPIKeyService,
 	cfg *config.Config,
+	dshRepositories ...interfaces.DSHConnectionRepository,
 ) gin.HandlerFunc {
+	var managed interfaces.DSHConnectionRepository
+	if len(dshRepositories) > 0 {
+		managed = dshRepositories[0]
+	}
+	dshTrust, dshTrustErr := loadDSHGrantTrust()
 	return func(c *gin.Context) {
+		// A delegated credential must never fall through to public routes or another identity.
+		if signed, present := dshGrantBearer(c.Request.Header); present {
+			if authenticateDSHGrant(c, dshTrust, dshTrustErr, signed, tenantService, userService, memberService, managed) {
+				c.Next()
+			}
+			return
+		}
 		// ignore OPTIONS request
 		if c.Request.Method == http.MethodOptions {
 			c.Next()
@@ -175,7 +188,7 @@ func Auth(
 				c.Abort()
 				return
 			}
-			if authenticateAPIKeyRequest(c, tenantService, userService, apiKeyService, apiKey) {
+			if authenticateAPIKeyRequest(c, tenantService, userService, memberService, apiKeyService, apiKey) {
 				c.Next()
 			}
 			return
@@ -412,6 +425,7 @@ func authenticateAPIKeyRequest(
 	c *gin.Context,
 	tenantService interfaces.TenantService,
 	userService interfaces.UserService,
+	memberService interfaces.TenantMemberService,
 	apiKeyService interfaces.TenantAPIKeyService,
 	apiKey string,
 ) bool {
@@ -444,7 +458,7 @@ func authenticateAPIKeyRequest(
 				c.Abort()
 				return false
 			}
-			attachAPIKeyAuthContext(c, tenantService, userService, targetTenantID, key)
+			attachAPIKeyAuthContext(c, tenantService, userService, memberService, targetTenantID, key)
 		}
 	} else {
 		tenantID := key.TenantIDValue()
@@ -468,7 +482,7 @@ func authenticateAPIKeyRequest(
 				return false
 			}
 		}
-		attachAPIKeyAuthContext(c, tenantService, userService, tenantID, key)
+		attachAPIKeyAuthContext(c, tenantService, userService, memberService, tenantID, key)
 	}
 	if c.IsAborted() {
 		return false
@@ -531,11 +545,12 @@ func attachAPIKeyAuthContext(
 	c *gin.Context,
 	tenantService interfaces.TenantService,
 	userService interfaces.UserService,
+	memberService interfaces.TenantMemberService,
 	tenantID uint64,
 	key *types.TenantAPIKey,
 ) {
 	t, err := tenantService.GetTenantByID(c.Request.Context(), tenantID)
-	if err != nil {
+	if err != nil || t == nil {
 		logger.Warnf(c.Request.Context(), "[auth] API key tenant lookup failed: tenant=%d err=%v", tenantID, err)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: invalid API key"})
 		c.Abort()
@@ -544,8 +559,9 @@ func attachAPIKeyAuthContext(
 
 	var user *types.User
 	var principal types.Principal
-	var authSource string
-	if key != nil && key.IsPlatform() {
+	var authSource, boundUserID string
+	role := types.TenantRoleViewer
+	if key.IsPlatform() {
 		// A platform key keeps one stable machine identity while selecting the
 		// target workspace through X-Tenant-ID. Tenant API-principal modes and
 		// tenant-owned synthetic users must not rewrite that identity.
@@ -553,18 +569,32 @@ func attachAPIKeyAuthContext(
 		user.TenantID = tenantID
 		authSource = types.AuthSourceAPIPlatformKey
 	} else {
-		user, err = userService.GetUserByTenantID(c.Request.Context(), tenantID)
-		if err != nil || user == nil {
-			user = &types.User{
-				ID:       fmt.Sprintf("system-%d", tenantID),
-				Username: fmt.Sprintf("system-%d", tenantID),
-				Email:    fmt.Sprintf("system-%d@api-key.local", tenantID),
-				TenantID: tenantID,
-				IsActive: true,
-			}
-			logger.Infof(c.Request.Context(),
-				"No user found for tenant %d via API key, using synthetic system user %s", tenantID, user.ID)
+		boundUserID = key.BoundUserID
+		if boundUserID == "" {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "Workspace API key requires a member binding"})
+			return
 		}
+		if userService == nil || memberService == nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Cannot verify workspace membership"})
+			return
+		}
+		ctx := c.Request.Context()
+		memberUser, err := userService.GetUserByID(ctx, boundUserID)
+		if err != nil || memberUser == nil || memberUser.ID != boundUserID || !memberUser.IsActive {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "API key requires an active workspace member"})
+			return
+		}
+		member, err := memberService.GetMembership(ctx, boundUserID, tenantID)
+		if err != nil || member == nil || member.Status != types.TenantMemberStatusActive ||
+			member.TenantID != tenantID || member.UserID != boundUserID || !member.Role.IsValid() {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "API key requires an active workspace member"})
+			return
+		}
+		role = member.Role
+		// Machine credentials keep their own identity for sessions, audit and secrets.
+		// Resource authorization uses the verified member in Caller.
+		machineID := fmt.Sprintf("system-%d", key.ID)
+		user = &types.User{ID: machineID, Username: machineID, TenantID: tenantID, IsActive: true}
 
 		var principalErr error
 		principal, authSource, principalErr = resolveAPIPrincipal(c.Request.Context(), t, c.Request.Header)
@@ -573,33 +603,26 @@ func attachAPIKeyAuthContext(
 			c.Abort()
 			return
 		}
-	}
-
-	// This role context exists only for legacy guard compatibility after
-	// RequireRole short-circuits API-key principals. The API key's real
-	// authority is FullAccess + Capabilities + KnowledgeBaseIDs.
-	apiKeyTenantRoleContext := types.TenantRoleViewer
-	fullAccess := key != nil && key.FullAccess && !key.IsPlatform()
-	if fullAccess {
-		apiKeyTenantRoleContext = types.TenantRoleOwner
+		// A reassigned credential cannot inherit the previous member's API conversations
+		// or external-principal state. External headers only subdivide this namespace.
+		principal.ID = fmt.Sprintf("key:%d:%s:%s", key.ID, boundUserID, principal.ID)
 	}
 	session := authSession{
 		User:       user,
 		Principal:  principal,
 		TenantID:   tenantID,
 		Tenant:     t,
-		Role:       apiKeyTenantRoleContext,
+		Role:       role,
 		AuthSource: authSource,
-	}
-	if key != nil {
-		session.APIKeyScope = &types.TenantAPIKeyScope{
+		APIKeyScope: &types.TenantAPIKeyScope{
 			KeyID:            key.ID,
 			Name:             key.Name,
+			BoundUserID:      boundUserID,
 			ScopeType:        key.ScopeType,
-			FullAccess:       fullAccess,
+			FullAccess:       key.FullAccess && !key.IsPlatform(),
 			KnowledgeBaseIDs: key.KnowledgeBaseIDs,
 			Capabilities:     key.Capabilities,
-		}
+		},
 	}
 	applyAuthSession(c, session)
 }

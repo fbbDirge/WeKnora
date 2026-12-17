@@ -101,7 +101,7 @@ func (r *wikiPageRepository) wikiEmptyInLinksPredicate() string {
 // Create inserts a page only while its knowledge base is active.
 func (r *wikiPageRepository) Create(ctx context.Context, page *types.WikiPage) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := assertWikiKnowledgeBaseActive(tx, page); err != nil {
+		if err := lockActiveKnowledgeBase(tx, page.TenantID, page.KnowledgeBaseID); err != nil {
 			return err
 		}
 		return tx.Create(page).Error
@@ -132,7 +132,7 @@ func (r *wikiPageRepository) Create(ctx context.Context, page *types.WikiPage) e
 // itself would fail even with no conflicting row.
 func (r *wikiPageRepository) GetOrCreate(ctx context.Context, page *types.WikiPage) (*types.WikiPage, bool, error) {
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := assertWikiKnowledgeBaseActive(tx, page); err != nil {
+		if err := lockActiveKnowledgeBase(tx, page.TenantID, page.KnowledgeBaseID); err != nil {
 			return err
 		}
 		return tx.Create(page).Error
@@ -158,21 +158,6 @@ func isWikiPageUniqueViolation(err error) bool {
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "duplicate") || strings.Contains(msg, "unique constraint")
-}
-
-// assertWikiKnowledgeBaseActive verifies the page's knowledge base still
-// exists for this tenant. An in-flight Wiki worker may finish after the
-// KB cleanup has run, so the check runs inside the write transaction
-// with a SHARE lock to serialize against the KB soft-delete.
-func assertWikiKnowledgeBaseActive(tx *gorm.DB, page *types.WikiPage) error {
-	var kb types.KnowledgeBase
-	err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").
-		Where("id = ? AND tenant_id = ?", page.KnowledgeBaseID, page.TenantID).
-		Take(&kb).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrKnowledgeBaseNotFound
-	}
-	return err
 }
 
 // Update updates an existing wiki page record with optimistic locking.

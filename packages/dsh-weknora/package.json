@@ -1,11 +1,11 @@
 {
   "name": "@wxg-prc-cpg/dsh-weknora",
-  "version": "0.1.0",
+  "version": "1.1.2",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "WeKnora knowledge retrieval tools for DeepSeek Harness (dsh): semantic search, document reading and RAG/agent answers over your own knowledge bases.",
+  "description": "Upload files, search and read documents, and get cited answers from WeKnora knowledge bases in DeepSeek Harness (dsh).",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -35,10 +35,13 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./client": "./client/client.js",
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
+    "client",
+    "enterprise",
     "cordis.patch.yml",
     "README.md",
     "README_CN.md"
@@ -47,7 +50,7 @@
     "node": ">=20.11"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node client-src/build.mjs",
     "prepare": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test \"test/*.test.mjs\"",
@@ -56,10 +59,22 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-api-remote-access"
+      ]
     }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "^3.18.1 || ^3.20.0-alpha.2"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",
+    "esbuild": "0.28.2",
     "typescript": "^5.7.3"
   }
 }

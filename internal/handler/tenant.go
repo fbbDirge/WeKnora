@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 
+	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/handler/dto"
@@ -146,6 +148,7 @@ type apiPrincipalTestTokenResponse struct {
 
 type tenantAPIKeyCreateRequest struct {
 	Name             string   `json:"name"`
+	BoundUserID      *string  `json:"bound_user_id"`
 	FullAccess       bool     `json:"full_access"`
 	KnowledgeBaseIDs []string `json:"knowledge_base_ids"`
 	Capabilities     []string `json:"capabilities"`
@@ -153,17 +156,12 @@ type tenantAPIKeyCreateRequest struct {
 }
 
 // tenantAPIKeyUpdateRequest 修改已创建 API Key 的配置，字段语义与创建接口一致。
-type tenantAPIKeyUpdateRequest struct {
-	Name             string   `json:"name"`
-	FullAccess       bool     `json:"full_access"`
-	KnowledgeBaseIDs []string `json:"knowledge_base_ids"`
-	Capabilities     []string `json:"capabilities"`
-	ExpiresAt        *int64   `json:"expires_at_unix"`
-}
+type tenantAPIKeyUpdateRequest tenantAPIKeyCreateRequest
 
 type tenantAPIKeyResponse struct {
 	ID               uint64                `json:"id"`
 	ScopeType        types.APIKeyScopeType `json:"scope_type"`
+	BoundUserID      string                `json:"bound_user_id,omitempty"`
 	Name             string                `json:"name"`
 	APIKey           string                `json:"api_key"`
 	FullAccess       bool                  `json:"full_access"`
@@ -452,11 +450,12 @@ func (h *TenantHandler) CreateTenant(c *gin.Context) {
 	// A platform key with system_tenants_manage may create workspaces, but it
 	// must not bootstrap a full-access workspace key and escalate beyond its
 	// own explicit capabilities.
-	if !platformCaller && h.autoCreateTenantAPIKey(ctx) && h.apiKeyService != nil {
+	if isDirectWebSession(ctx) && h.autoCreateTenantAPIKey(ctx) && h.apiKeyService != nil {
 		result, keyErr := h.apiKeyService.CreateAPIKey(ctx, interfaces.TenantAPIKeyCreateRequest{
-			TenantID:   createdTenant.ID,
-			Name:       "default",
-			FullAccess: true,
+			TenantID:    createdTenant.ID,
+			BoundUserID: &caller.ID,
+			Name:        "default",
+			FullAccess:  true,
 		})
 		if keyErr != nil {
 			logger.Errorf(ctx,
@@ -632,6 +631,37 @@ func (h *TenantHandler) UpdateTenant(c *gin.Context) {
 	})
 }
 
+// RequireAPIKeyOwner checks the live membership even when ordinary role checks
+// run in logging mode. The management endpoints can reveal or rebind credentials.
+func (h *TenantHandler) RequireAPIKeyOwner(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID, ok := parseTenantIDFromPath(c)
+	if !ok {
+		c.Abort()
+		return
+	}
+	caller := types.CallerFromContext(ctx)
+	if isDirectWebSession(ctx) && caller.TenantID == tenantID && caller.UserID != "" {
+		member, err := h.memberService.GetMembership(ctx, caller.UserID, tenantID)
+		if err != nil {
+			c.Error(errors.NewInternalServerError("Failed to check workspace membership"))
+			c.Abort()
+			return
+		}
+		if member != nil && member.Status == types.TenantMemberStatusActive && member.Role == types.TenantRoleOwner {
+			c.Next()
+			return
+		}
+	}
+	c.Error(errors.NewForbiddenError("an active workspace owner is required to manage API keys"))
+	c.Abort()
+}
+
+func isDirectWebSession(ctx context.Context) bool {
+	_, delegated := types.InternalDispatchFromContext(ctx)
+	return !delegated && types.PrincipalAuthSourceFromContext(ctx) == types.AuthSourceWeb
+}
+
 func (h *TenantHandler) ListAPIKeys(c *gin.Context) {
 	ctx := c.Request.Context()
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
@@ -678,6 +708,7 @@ func (h *TenantHandler) CreateAPIKey(c *gin.Context) {
 	}
 	result, err := h.apiKeyService.CreateAPIKey(ctx, interfaces.TenantAPIKeyCreateRequest{
 		TenantID:         id,
+		BoundUserID:      req.BoundUserID,
 		Name:             req.Name,
 		FullAccess:       req.FullAccess,
 		KnowledgeBaseIDs: req.KnowledgeBaseIDs,
@@ -685,7 +716,11 @@ func (h *TenantHandler) CreateAPIKey(c *gin.Context) {
 		ExpiresAt:        expiresAt,
 	})
 	if err != nil {
-		c.Error(errors.NewInternalServerError("Failed to create API key").WithDetails(err.Error()))
+		if appErr, ok := errors.IsAppError(err); ok {
+			c.Error(appErr)
+		} else {
+			c.Error(errors.NewInternalServerError("Failed to create API key").WithDetails(err.Error()))
+		}
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{
@@ -727,11 +762,18 @@ func (h *TenantHandler) UpdateAPIKey(c *gin.Context) {
 	}
 
 	updated, err := h.apiKeyService.UpdateAPIKey(ctx, interfaces.TenantAPIKeyUpdateRequest{
-		TenantID: tenantID, APIKeyID: keyID, Name: req.Name, FullAccess: req.FullAccess,
+		BoundUserID: req.BoundUserID,
+		TenantID:    tenantID, APIKeyID: keyID, Name: req.Name, FullAccess: req.FullAccess,
 		KnowledgeBaseIDs: req.KnowledgeBaseIDs, Capabilities: req.Capabilities, ExpiresAt: expiresAt,
 	})
 	if err != nil {
-		c.Error(errors.NewNotFoundError("API key not found"))
+		if appErr, ok := errors.IsAppError(err); ok {
+			c.Error(appErr)
+		} else if stderrors.Is(err, apprepo.ErrTenantAPIKeyNotFound) {
+			c.Error(errors.NewNotFoundError("API key not found"))
+		} else {
+			c.Error(errors.NewInternalServerError("Failed to update API key").WithDetails(err.Error()))
+		}
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": tenantAPIKeyForResponse(updated)})
@@ -762,6 +804,7 @@ func tenantAPIKeyForResponse(key *types.TenantAPIKey) tenantAPIKeyResponse {
 	}
 	return tenantAPIKeyResponse{
 		ID:               key.ID,
+		BoundUserID:      key.BoundUserID,
 		ScopeType:        types.NormalizeAPIKeyScopeType(key.ScopeType),
 		Name:             key.Name,
 		APIKey:           key.APIKey,

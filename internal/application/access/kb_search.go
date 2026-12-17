@@ -33,7 +33,7 @@ func AuthorizeKBAccess(
 	for _, kb := range kbs {
 		kbIDs = append(kbIDs, kb.ID)
 	}
-	if err := types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, kbIDs...); err != nil {
+	if err := types.AuthorizeKnowledgeBaseIDs(ctx, kbIDs...); err != nil {
 		return err
 	}
 

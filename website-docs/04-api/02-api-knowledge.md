@@ -372,9 +372,9 @@ curl -X POST "$BASE/api/v1/knowledge-bases/kb-1/knowledge/file" \
 
 上述请求将文档归类到 `docs/spec`，返回的 Knowledge 中 `folder_path` 为 `docs/spec`、`file_name` 为 `design.md`。`file=@./design.md` 指定本地文件，`fileName` 指定知识库中的归类路径。省略 `fileName` 或仅传文件名时，文档位于知识库根目录。
 
-文档知识库的目录由文档的 `folder_path` 推导，无需预先创建：上传到新路径后，目录及其中间层级会出现在目录树中。当前不支持独立创建、保留没有任何文档或子目录文档的空文件夹。Wiki 的创建目录接口管理的是 Wiki 目录，不用于文档知识库。
+上传到新路径后，目录及其中间层级会出现在文档目录树中。也可调用下方的新建文件夹接口提前创建空目录。
 
-上传后可用本页的 `GET /api/v1/knowledge-bases/:id/knowledge/folders` 查看目录树。已有文档可通过 `POST /api/v1/knowledge/folder` 移到新路径，无需重新上传；该移动接口才使用 `folder_path` 请求字段。
+上传后可用本页的 `GET /api/v1/knowledge-bases/:id/knowledge/folders` 查看目录树。已有文档可通过 `POST /api/v1/knowledge/folder` 移到新路径，移动时用 `folder_path` 指定目标目录。
 
 ### POST /api/v1/knowledge-bases/:id/knowledge/url
 
@@ -470,7 +470,7 @@ curl -X POST $BASE/api/v1/knowledge-bases/kb-1/knowledge/batch-download \
 
 用途：获取知识库的文件夹目录树。整目录上传时目录结构会被保留（migration `000079` 起存在 `knowledges.folder_path` 列，历史 `file_name` 中的路径已回填到该字段）。权限：Viewer+ + KBAccessRead。
 
-目录树由知识条目的 `folder_path` 汇总生成；没有直接文档但包含子目录文档的中间目录也会返回。目录下最后一份文档及所有子目录文档移走后，该目录不再出现在树中。
+目录树包含文档路径、中间目录和手动创建的文件夹。手动创建的文件夹即使文档数为零也会返回。
 
 响应：200。示例（仅有上述上传的 `docs/spec/design.md`）：
 
@@ -501,6 +501,10 @@ curl -X POST $BASE/api/v1/knowledge-bases/kb-1/knowledge/batch-download \
 ```bash
 curl $BASE/api/v1/knowledge-bases/kb-1/knowledge/folders -H "Authorization: Bearer $TOKEN"
 ```
+
+### POST /api/v1/knowledge-bases/:id/knowledge/folders
+
+使用与上传相同的知识库授权创建文件夹。请求体示例为 `{"folder_path":"产品/合同"}`，路径相对于知识库根目录。成功返回 201 和新文件夹路径，同名返回 409。使用工作空间 API Key 时同时要求 `ingest` 或 full、成员写权限及目标库访问权限。
 
 ### PUT /api/v1/knowledge-bases/:id/knowledge/folders
 
@@ -569,7 +573,7 @@ curl $BASE/api/v1/knowledge/k-1/spans -H "Authorization: Bearer $TOKEN"
 
 ### DELETE /api/v1/knowledge/:id
 
-用途：删除知识（异步）。权限：KB 创建者 OR Admin+，KB write；API key `ingest`/full。
+删除文档为异步操作。知识库创建者、管理员，以及获得该库部门编辑授权的空间编辑均可删除本库文档。工作空间 API Key 还需要 `ingest` 或 full 和目标库访问权限。
 
 响应：200 `{"success":true,"message":"Delete task submitted","data":{"task_id"}}`
 
@@ -579,7 +583,7 @@ curl -X DELETE $BASE/api/v1/knowledge/k-1 -H "X-API-Key: $API_KEY"
 
 ### PUT /api/v1/knowledge/:id
 
-用途：更新知识元信息。权限同上。请求体（`types.Knowledge` 子集）：`title`、`description`、`tags`、`custom_metadata`（均可选）。description 省略保持原摘要，显式空字符串清空摘要，非空值保存手工摘要；界面可在文档内容页编辑。
+用途：更新知识元信息。需要 KB 创建者或管理员权限及 KB write，API key 需要 `ingest`/full。请求体（`types.Knowledge` 子集）：`title`、`description`、`tags`、`custom_metadata`（均可选）。description 省略保持原摘要，显式空字符串清空摘要，非空值保存手工摘要；界面可在文档内容页编辑。
 
 `custom_metadata` 是用户自填的描述性元数据（与系统内部使用的 `metadata` 分开存放，migration `000078`），校验规则见 `internal/application/service/knowledge.go`：
 
@@ -744,7 +748,7 @@ curl -X POST $BASE/api/v1/knowledge/batch-reparse -H "X-API-Key: $API_KEY" \
 
 ### POST /api/v1/knowledge/batch-delete
 
-用途：批量删除（≤200 条）。权限：Contributor+；API key `ingest`/full。
+批量删除同一个知识库中的文档，每批最多 200 条，权限与单篇文档删除一致。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |

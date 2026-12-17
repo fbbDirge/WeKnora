@@ -8,7 +8,7 @@
 | --- | --- |
 | 邀请团队成员 | 空间设置 → 成员 → 邀请，并给对方一个角色（Owner / Admin / Contributor / Viewer） |
 | 把知识库共享给另一个团队 | 建组织 → 把两个空间都加进去 → 在知识库上「共享到组织」 |
-| 接入 API | 空间设置 → API Key，按需勾选能力（检索 / 问答 / 入库 / 管理），必要时限定可访问的知识库 |
+| 接入 API | 设置 → 集成 → API，绑定成员，再选择能力和知识库范围 |
 | 管理整个部署（全局设置、任务队列、跨空间审计） | 需要**系统管理员**身份，与空间 Owner 独立授予，见[平台管理与系统管理员](20-platform-admin.md) |
 | 删除整个空间 | 空间设置里由 **Owner** 触发（`DELETE /tenants/:id`）；空间与全部成员关系被软删除，成员立即失去访问，界面上无法恢复 |
 
@@ -19,7 +19,7 @@
 
 Viewer 可浏览和提问，Contributor 可创建知识库与上传文档，Admin 管理成员和空间设置，Owner 还可删除或转让空间。资源修改同时受所有权或共享权限约束，角色矩阵见参考部分。
 
-用户可通过密码或 OIDC 单点登录；程序通过 API Key 访问。登录用户的权限由空间角色和资源归属决定，API Key 则按授予的能力与知识库范围校验。
+用户可通过密码或 OIDC 单点登录，程序可通过工作空间 API Key 访问。两者都按成员当前的空间角色、部门权限组和资源归属校验。Key 的能力与知识库清单可以进一步收窄访问范围。
 
 ## 邀请成员与分配角色
 
@@ -33,7 +33,11 @@ Viewer 可浏览和提问，Contributor 可创建知识库与上传文档，Admi
 
 ## 为程序配置 API Key
 
-在空间设置中创建 API Key，按任务选择检索、问答、入库或管理能力；需要限定资料范围时，再指定可访问的知识库。程序通过 `X-API-Key` 请求头携带凭据，具体能力与资源限制见参考部分。
+空间 Owner 在「设置 → 集成 → API」创建 Key，选择要绑定的活跃成员，再按任务选择能力和知识库范围。程序在 `X-API-Key` 请求头中携带凭据。通过 API 创建时可用 `bound_user_id` 指定成员，省略该字段会绑定当前登录的 Owner。
+
+例如，某成员可编辑销售库、只读查看产品库。绑定该成员且具备 `retrieve` 和 `ingest` 的 Key 可以读取这两个库，只能向销售库上传。若 Key 的知识库清单只选产品库，则只能读取产品库。成员权限变更后，下一次请求即按新权限校验。
+
+升级后，未绑定成员的旧工作空间 Key 会暂停使用。Owner 可编辑原 Key，选择成员并保存，原令牌即可继续使用。补绑后如需继续问答，请新建 API 会话，升级前的会话仍归属原来的会话身份。
 
 ## 管理空间与平台权限
 
@@ -61,14 +65,15 @@ graph TB
     T2 -- "OrganizationTenantMember" --> O
     O --- KBS
     O --- AGS
-    K["TenantAPIKey (机器主体, capabilities + KB allow-list)"] --> T2
+    K["TenantAPIKey (机器主体)"] --> T2
+    K -- "bound_user_id" --> U
 ```
 
 关键点：
 
 - 一个 User 可以通过 `tenant_members` 表同时属于多个 Tenant，每个成员关系有独立角色。
 - 组织成员关系是**租户级**的（`OrganizationTenantMember` 以 `tenant_id` 为单位），共享也是"某个租户把 KB 共享给某个组织"。
-- API Key 是与 JWT 用户完全独立的机器主体，不复用租户角色阶梯。
+- 工作空间 Key 使用绑定成员的角色和资源权限，API 会话按 Key、绑定成员及外部用户身份隔离。更换绑定成员后，该 Key 使用新的会话身份。
 
 ## 认证与授权参考
 
@@ -303,12 +308,16 @@ flowchart LR
 
 | 守卫 | 解析路径 | 适用路由 |
 | --- | --- | --- |
-| `OwnedKBOrAdmin` | `:id` → KB.CreatorID | KB 更新 / 删除 / pin / 上传知识 / 标签 CRUD |
+| `OwnedKBOrAdmin` | `:id` → KB.CreatorID | KB 更新 / 删除 / 标签 CRUD |
+| `CanUploadKnowledge` | `:id` → KB，检查创建者、管理角色或权限组编辑授权 | 上传文件、导入 URL、添加手工文档、新建文档文件夹 |
 | `OwnedKBOrAdminFromKbIDParam` | `:kbId` → KB.CreatorID | `/initialization/*` KB 配置路由 |
 | `OwnedAgentOrAdmin` | `:id` → Agent.CreatorID（内置 Agent creator 为空，仅 Admin+ 可改） | Agent 变更 |
-| `OwnedKnowledgeKBOrAdmin` | knowledge `:id` → 所属 KB.CreatorID | 知识更新 / 删除 / 重解析 / 图片编辑 |
+| `CanDeleteKnowledge` | 文档 ID → 所属知识库，检查创建者、管理角色或该库的部门编辑授权 | 删除文档 |
+| `OwnedKnowledgeKBOrAdmin` | knowledge `:id` → 所属 KB.CreatorID | 知识更新 / 重解析 / 图片编辑 |
 | `OwnedChunkKBOrAdmin` / `...FromChunkID` | `:knowledge_id` 或 chunk `:id` → KB.CreatorID | chunk 变更 |
 | `OwnedWikiKBOrAdmin` | `:kb_id` → KB.CreatorID | Wiki 页面 CRUD |
+
+在「设置 → 权限设置」中为知识库选择「编辑文档」后，组内空间编辑可查看、上传、删除该库内的文档（包括其他成员上传的文档），并可新建文件夹。「仅查看」组和空间访客只可查看。
 
 子资源必须继承父 KB 的门禁（注释明确点名曾修复过 FAQ/Tag、agent share、KB share 接错轴的 bug）。
 
@@ -316,14 +325,14 @@ flowchart LR
 
 `RequireRole` / `RequireOwnershipOrRole` 的判定顺序：
 
-1. API Key 主体直接放行（其授权走 [路由声明机制](#_4-2-路由声明机制) 的 APIKeyGate，且合成系统用户不可能匹配 `creator_id`）；
+1. API Key 先经过路由能力校验。平台 Key 通过该校验后跳过空间成员角色和所有权守卫。工作空间 Key 继续用绑定成员的实时角色、用户 ID 执行以下检查。
 2. 角色满足 → 放行；
 3. 跨租户超级用户（`IsCrossTenantSuperuser`）→ 放行；
-4. RBAC 未强制执行（`tenant.enable_rbac=false`，灰度模式）→ 仅记日志放行；
-5. ownership 守卫执行 creator 查询：资源不存在 → 放行让 handler 返回 404；查询失败 → 503；creator == 当前用户 → 放行；
+4. `tenant.enable_rbac=false` 时，未受部门权限限制的 JWT 成员沿用灰度模式。已绑定的工作空间 Key 始终执行角色与所有权校验。
+5. 所有权守卫查询资源创建者。创建者与当前成员匹配且成员至少为 Contributor 时放行。资源不存在时由 handler 返回 404，查询失败时返回 503。
 6. 否则 403 + 审计日志（`AuditActionAccessDenied = "rbac.access_denied"`）。
 
-强制执行开关 `TenantConfig.EnableRBAC`：`nil` 或 `true` = 强制（当前默认），`false` = 只记日志不拒绝（发布过渡用）；可用环境变量 `WEKNORA_TENANT_ENABLE_RBAC` 覆盖。该开关只作用于空间内的角色检查，知识库访问守卫（`RequireKBAccess`）对跨空间访问始终拦截。
+`TenantConfig.EnableRBAC` 默认为强制执行，可通过环境变量 `WEKNORA_TENANT_ENABLE_RBAC` 设置灰度模式。跨空间知识库访问始终执行共享权限校验。
 
 `RequireSystemAdmin`：JWT 用户须 `IsSystemAdmin=true`；API Key 须为 platform key（tenant key 一律 403）。
 
@@ -332,7 +341,7 @@ flowchart LR
 `middleware/kb_access.go`（由 `rbac.go` 的 `KBAccess*` 系列包装，判定规则位于 `internal/application/access`）统一了三条访问路径：
 
 ```text
-1. 自有 KB                    → 等效 Admin 级完全访问
+1. 本空间 KB                 → 成员受部门权限组限制时，按该库的 viewer / editor 授权校验
 2. 组织共享 KB (Plan 3)       → 受共享权限封顶
 3. 经共享 Agent 可见          → 仅只读（只在 KBAccessRead 层激活）
 ```
@@ -343,7 +352,7 @@ flowchart LR
 
 #### 能力（Capabilities）清单 {#_4-1-能力-capabilities-清单}
 
-`internal/types/tenant_api_key.go`。API Key **不复用租户角色**：一把 key 要么 `FullAccess`，要么携带显式能力集合；未声明策略的路由对 API Key 默认拒绝（default-deny）。
+工作空间 Key 可以选择 `FullAccess` 或显式能力集合。在路由向 API Key 开放的前提下，`FullAccess` 通过能力校验，资源操作仍需满足绑定成员的角色和知识库权限。平台 Key 单独按平台能力授权，无需绑定工作空间成员。未声明 API Key 策略的路由默认拒绝 Key。
 
 | 能力 | 说明 |
 | --- | --- |
@@ -396,7 +405,7 @@ apiKeyRetrieve(base) / apiKeyChat(base) / apiKeyIngest(base) / ...
 
 #### KB Allow-list {#_4-3-kb-allow-list}
 
-`KnowledgeBaseIDs` 非空时 key 只能触达清单内的 KB（`knowledge_api_key_scope_test.go` 佐证）：
+工作空间 Key 只能访问绑定成员可见的知识库。设置 `KnowledgeBaseIDs` 后，列表、按 ID 读取和写入都进一步限制在成员权限与清单的交集内。
 
 ```go
 // 越界单个 KB → 403
@@ -405,7 +414,7 @@ requireTenantAPIKeyKnowledgeBase(ctx, "kb-2") // scope 只含 kb-1 → forbidden
 requireTenantAPIKeyKnowledgeBases(ctx, "kb-1", "kb-2") // → forbidden
 ```
 
-其他硬限制：platform key 不能创建其他 platform key；API Key 主体不参与 ownership 判定（见 [RBAC：角色、所有权与守卫矩阵](#_6-rbac-角色、所有权与守卫矩阵)）。
+工作空间 Key 的所有权守卫使用绑定成员的用户 ID。平台 Key 由系统管理员通过网页登录管理。
 
 ### OIDC 单点登录 {#_5-oidc-单点登录}
 
@@ -646,18 +655,19 @@ type TenantAPIKey struct {
     ID               uint64
     TenantID         *uint64         // platform key 为 NULL
     ScopeType        APIKeyScopeType // "tenant" | "platform"
+    BoundUserID      string          // 工作空间 Key 绑定的活跃成员 ID
     Name             string
     KeyHash          string      `json:"-" gorm:"uniqueIndex"` // 查表用哈希
     APIKey           string      // 明文（落库前 AES-256-GCM 加密，见 BeforeSave/AfterFind）
-    FullAccess       bool        // 全量访问（不受 capabilities 限制）
-    KnowledgeBaseIDs StringArray // KB allow-list（空 = 不限制）
+    FullAccess       bool        // 已开放路由的全部能力，仍受成员权限限制
+    KnowledgeBaseIDs StringArray // 空清单表示沿用成员可见范围
     Capabilities     StringArray // 能力列表
     LastUsedAt / ExpiresAt / RevokedAt *time.Time
 }
 ```
 
 - **落库加密**：配置了 `SYSTEM_AES_KEY` 时，`BeforeSave` 钩子将 `api_key` 列以 AES-GCM 加密存储，`AfterFind` 自动解密；查表始终走不可逆的 `KeyHash`。
-- **校验流程**：请求携带 `X-API-Key` → 计算哈希 → 按 `KeyHash` 查表 → 检查 `RevokedAt` / `ExpiresAt` → 将 `TenantAPIKeyScope{KeyID, ScopeType, FullAccess, KnowledgeBaseIDs, Capabilities}` 注入 context，后续用 `types.TenantAPIKeyScopeFromContext` 读取。
+- **校验流程**：请求携带 `X-API-Key` → 计算哈希 → 按 `KeyHash` 查表 → 检查 `RevokedAt` / `ExpiresAt` → 对工作空间 Key 校验绑定用户及活跃成员关系 → 将 `TenantAPIKeyScope{KeyID, BoundUserID, ScopeType, FullAccess, KnowledgeBaseIDs, Capabilities}` 注入 context，后续用 `types.TenantAPIKeyScopeFromContext` 读取。
 
 #### Organization（组织 / 共享空间） {#_1-5-organization-组织-共享空间}
 

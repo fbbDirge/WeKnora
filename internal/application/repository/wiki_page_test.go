@@ -1065,6 +1065,7 @@ func TestFindSimilarPagesSQLitePunctuationVariants(t *testing.T) {
 func TestCreateWikiPageRequiresActiveKnowledgeBase(t *testing.T) {
 	db := setupWikiPagesTestDB(t)
 	require.NoError(t, db.Exec(knowledgeBasesTestDDL).Error)
+	require.NoError(t, db.AutoMigrate(&types.KnowledgeFolder{}))
 	kb := makeKB(nil)
 	require.NoError(t, db.Create(kb).Error)
 	ctx := context.Background()
@@ -1089,6 +1090,7 @@ func TestCreateWikiPageRequiresActiveKnowledgeBase(t *testing.T) {
 func TestCreateWikiPageWaitsForKnowledgeBaseDeletionPostgres(t *testing.T) {
 	db := setupWikiSnapshotPostgresDB(t)
 	require.NoError(t, db.AutoMigrate(&types.KnowledgeBase{}))
+	require.NoError(t, db.AutoMigrate(&types.KnowledgeFolder{}))
 	kb := makeKB(nil)
 	require.NoError(t, db.Create(kb).Error)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

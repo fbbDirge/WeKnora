@@ -19,10 +19,12 @@ async function membersFixture(t: TestContext, tenantId = 7, initialRole = 'owner
   const f = fixture(t)
   const requests: MemberRequest[] = []
   const invitationRequests: number[] = []
+  const deptUpdates: Array<{ tenantId: number; userId: string; groupIds: string[] }> = []
   const auth = reactive({
     currentTenantId: tenantId,
     currentTenantRole: initialRole,
     canAccessAllTenants: false,
+    isSystemAdmin: false,
     user: { id: 'current-user' },
   })
   const { vm, close } = f.component(new URL('./TenantMembers.vue', import.meta.url), {
@@ -45,10 +47,21 @@ async function membersFixture(t: TestContext, tenantId = 7, initialRole = 'owner
       },
     },
     '@/api/tenant/audit-log': {},
+    '@/api/tenant/permission-groups': {
+      listPermissionGroups: async () => ({
+        data: [
+          { id: 'dept-prod', name: '产品部', member_ids: ['u-1'], knowledge_bases: [] },
+          { id: 'dept-design', name: '设计部', member_ids: [], knowledge_bases: [] },
+        ],
+      }),
+      setMemberPermissionGroups: async (id: number, userId: string, groupIds: string[]) => {
+        deptUpdates.push({ tenantId: id, userId, groupIds: [...groupIds] })
+      },
+    },
   })
   await flush()
   return {
-    vm, close, auth, requests, invitationRequests,
+    vm, close, auth, requests, invitationRequests, deptUpdates,
     async input(query: string) { vm.searchQuery = query; await flush() },
     async advance(ms = SEARCH_DEBOUNCE_MS) { t.mock.timers.tick(ms); await flush() },
     async search(query: string) {
@@ -104,6 +117,20 @@ async function ready(t: TestContext) {
   await resolve(f.requests[0], response([member('seed', '初始成员')], 120))
   return f
 }
+
+test('DSH settings follow ownership of the current workspace or the system administrator role', async t => {
+  const { vm, auth } = await ready(t)
+  assert.equal(vm.canManageDSH, true)
+  vm.activeListTab = 'dsh'
+  auth.currentTenantRole = 'admin'
+  await flush()
+  assert.equal(vm.canManageDSH, false)
+  assert.equal(vm.activeListTab, 'members')
+  auth.canAccessAllTenants = true
+  assert.equal(vm.canManageDSH, false)
+  auth.isSystemAdmin = true
+  assert.equal(vm.canManageDSH, true)
+})
 
 const staleOutcomes = ['success', 'failure', 'exception'] as const
 
@@ -496,4 +523,13 @@ test('空间先解析、同 tick 再水合 owner 角色时成员和邀请各加�
   assert.equal(f.requests.length, 1)
   assert.equal(f.requests[0].tenantId, 7)
   assert.deepEqual(f.invitationRequests, [7])
+})
+
+test('成员列表支持直接分配所属部门并即时同步本地部门状态', async t => {
+  const f = await membersFixture(t, 7, 'owner')
+  await resolve(f.requests[0], response([member('u-1', '王秋月')]))
+  assert.deepEqual(Array.from(f.vm.memberDepartmentIds('u-1')), ['dept-prod'])
+  await f.vm.onMemberDepartmentChange(member('u-1', '王秋月'), ['dept-design'])
+  assert.deepEqual(f.deptUpdates, [{ tenantId: 7, userId: 'u-1', groupIds: ['dept-design'] }])
+  assert.deepEqual(Array.from(f.vm.memberDepartmentIds('u-1')), ['dept-design'])
 })

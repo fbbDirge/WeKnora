@@ -54,7 +54,7 @@ func (h *DataSourceHandler) getOwnedKnowledgeBase(
 	if kb.TenantID != tenantID {
 		return nil, http.StatusForbidden, "access denied"
 	}
-	if err := types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, kbID); err != nil {
+	if err := types.AuthorizeKnowledgeBaseIDs(ctx, kbID); err != nil {
 		return nil, http.StatusForbidden, err.Error()
 	}
 

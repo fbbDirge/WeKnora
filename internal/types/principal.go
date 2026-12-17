@@ -7,7 +7,10 @@ import (
 )
 
 const (
-	PrincipalWebUser         = "web_user"
+	PrincipalWebUser = "web_user"
+	// PrincipalDSHUser identifies a verified local member acting through a route-limited DSH grant.
+	// Its own principal kind keeps web-only operations from redispatching as the unrestricted user.
+	PrincipalDSHUser         = "dsh_user"
 	PrincipalAPITenant       = "api_tenant"
 	PrincipalAPIPlatform     = "api_platform"
 	PrincipalAPIExternalUser = "api_external_user"
@@ -24,13 +27,13 @@ const (
 const EmbedVisitorHeader = "X-Embed-Visitor"
 
 // SessionOwnerAPITenantKeyPrefix prefixes sessions.user_id for rows created by a
-// tenant API key. The full owner id is "api_tenant_key:<tenantID>:<keyID>", so a
+// tenant API key. The owner id includes the tenant, key and bound member, so a
 // LIKE '<prefix>%' selects every API-key session in the tenant.
 const SessionOwnerAPITenantKeyPrefix = "api_tenant_key:"
 
 // SessionOwnerAPIExternalUserPrefix prefixes sessions.user_id for rows created
 // by a tenant API key whose request resolved an external-user identity. The
-// remainder is "<tenantID>:<externalUserID>".
+// remainder isolates the external identity within the key and its member binding.
 const SessionOwnerAPIExternalUserPrefix = PrincipalAPIExternalUser + ":"
 
 // IsAPISessionOwnerID reports whether a stored session owner was produced by
@@ -241,6 +244,9 @@ func SessionOwnerIDFromContext(ctx context.Context) string {
 		case PrincipalAPITenant:
 			if scope, ok := TenantAPIKeyScopeFromContext(ctx); ok && scope.KeyID > 0 {
 				if tenantID, ok := TenantIDFromContext(ctx); ok && tenantID > 0 {
+					if scope.BoundUserID != "" {
+						return fmt.Sprintf("%s%d:%d:%s", SessionOwnerAPITenantKeyPrefix, tenantID, scope.KeyID, scope.BoundUserID)
+					}
 					return fmt.Sprintf("%s%d:%d", SessionOwnerAPITenantKeyPrefix, tenantID, scope.KeyID)
 				}
 			}
@@ -254,6 +260,7 @@ func SessionOwnerIDFromContext(ctx context.Context) string {
 // match internal/sandbox/allocation.AuthSource.
 const (
 	AuthSourceWeb             = "web"
+	AuthSourceDSHEnterprise   = "dsh_enterprise"
 	AuthSourceAPITenantKey    = "api_tenant_key"
 	AuthSourceAPIPlatformKey  = "api_platform_key"
 	AuthSourceAPIDirectHeader = "api_direct_header"

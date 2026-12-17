@@ -61,7 +61,7 @@ func TestRenameKnowledgeFolderPath(t *testing.T) {
 	ctx := context.Background()
 
 	const tenantID = uint64(1)
-	kbID := uuid.New().String()
+	kbID := createFolderTestKB(t, db, tenantID)
 
 	root := insertKnowledgeInFolder(t, db, tenantID, kbID, "", "readme.md")
 	docs := insertKnowledgeInFolder(t, db, tenantID, kbID, "docs", "intro.md")
@@ -102,7 +102,7 @@ func TestRenameKnowledgeFolderPathUnderscoreInPath(t *testing.T) {
 	ctx := context.Background()
 
 	const tenantID = uint64(1)
-	kbID := uuid.New().String()
+	kbID := createFolderTestKB(t, db, tenantID)
 
 	parent := insertKnowledgeInFolder(t, db, tenantID, kbID, "my_docs", "intro.md")
 	child := insertKnowledgeInFolder(t, db, tenantID, kbID, "my_docs/spec", "design.md")

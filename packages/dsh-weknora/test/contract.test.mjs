@@ -26,8 +26,17 @@ async function replayCalls() {
   after(() => mock.close())
 
   const ragConfig = resolveConfig({ baseUrl: mock.url, knowledgeBaseIds: ['kb-product'] })
-  const ragTools = new Map(createTools(new WeknoraClient(ragConfig), ragConfig).map(tool => [tool.name, tool]))
+  const client = new WeknoraClient(ragConfig)
+  const ragTools = new Map(createTools(client, ragConfig).map(tool => [tool.name, tool]))
   await ragTools.get('weknora_list_knowledge_bases').execute({}, exec)
+  const bytes = Buffer.from('文档内容')
+  const attachment = { attachmentId: 'file-1', name: '产品说明.md', bytes: bytes.length }
+  const message = { role: 'user', source: { kind: 'user' }, content: [{ type: 'file', attachment }] }
+  const store = { async *readFileStream() { yield bytes } }
+  await ragTools.get('weknora_upload').execute({ attachment_name: attachment.name, kb_id: 'kb-product' }, {
+    ...exec,
+    agent: { session: { deriveMessages: () => [message] }, ctx: { get: name => name === 'attachments' ? store : undefined } },
+  })
   await ragTools.get('weknora_search').execute({ query: '默认的检索阈值是多少' }, exec)
   await ragTools.get('weknora_read_document').execute(
     { knowledge_id: 'doc-retrieval-pipeline', page: 1, page_size: 5 },
@@ -40,24 +49,27 @@ async function replayCalls() {
     .find(tool => tool.name === 'weknora_ask')
   await agentAsk.execute({ query: '部署方式', session_id: 's1', web_search: true }, exec)
 
-  return mock.requests.map(request => ({
-    method: request.method,
-    path: request.path,
-    query: request.query,
-    body: Object.keys(request.body).length === 0 ? null : request.body,
-  }))
+  return mock.requests.map(request => {
+    const contentType = request.headers['content-type']?.split(';')[0]
+    let body = Object.keys(request.body).length === 0 ? null : request.body
+    if (contentType === 'multipart/form-data') {
+      body = { ...body, file: { name: body.file.name, text: body.file.bytes.toString('utf8') } }
+    }
+    return { method: request.method, path: request.path, query: request.query, contentType, body }
+  })
 }
 
 const observed = await replayCalls()
 
 /** Order-insensitive key: a tool that fires two calls at once may land either way round. */
-const callKey = call => `${call.method} ${call.path} ${JSON.stringify(call.query)} ${JSON.stringify(call.body)}`
+const callKey = call => `${call.method} ${call.path} ${call.contentType} ${JSON.stringify(call.query)} ${JSON.stringify(call.body)}`
 
 test('the plugin makes exactly the documented WeKnora calls', () => {
   const expected = fixture.calls.map(call => ({
     method: call.method,
     path: call.path,
     query: call.query,
+    contentType: call.contentType ?? 'application/json',
     body: call.body,
   }))
   assert.deepEqual(
@@ -72,6 +84,7 @@ test('the fixture covers every endpoint the plugin touches', () => {
     '/api/v1/agent-chat/:id',
     '/api/v1/chunks/:id',
     '/api/v1/knowledge-bases',
+    '/api/v1/knowledge-bases/kb-product/knowledge/file',
     '/api/v1/knowledge-search',
     '/api/v1/knowledge-chat/:id',
     '/api/v1/knowledge/search',

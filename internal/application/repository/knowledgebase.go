@@ -8,6 +8,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var ErrKnowledgeBaseNotFound = errors.New("knowledge base not found")
@@ -27,10 +28,45 @@ func (r *knowledgeBaseRepository) CreateKnowledgeBase(ctx context.Context, kb *t
 	return r.db.WithContext(ctx).Create(kb).Error
 }
 
+// lockActiveKnowledgeBase prevents child writes from racing a KB soft deletion.
+// Call within a transaction and retain the read lock until the children are persisted.
+func lockActiveKnowledgeBase(tx *gorm.DB, tenantID uint64, kbID string) error {
+	var kb types.KnowledgeBase
+	err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").
+		Where("id = ? AND tenant_id = ?", kbID, tenantID).Take(&kb).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrKnowledgeBaseNotFound
+	}
+	return err
+}
+
+// CopyKnowledgeFolders preserves explicitly created paths, including empty folders,
+// when copying a document KB. Existing destination paths are merged.
+func (r *knowledgeBaseRepository) CopyKnowledgeFolders(ctx context.Context, tenantID uint64, source, destination string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockActiveKnowledgeBase(tx, tenantID, destination); err != nil {
+			return err
+		}
+		return tx.Exec(`INSERT INTO knowledge_folders (tenant_id, knowledge_base_id, folder_path)
+			SELECT tenant_id, ?, folder_path FROM knowledge_folders
+			WHERE tenant_id = ? AND knowledge_base_id = ? ON CONFLICT DO NOTHING`, destination, tenantID, source).Error
+	})
+}
+
+// departmentKBQuery also scopes repository readers used outside HTTP, such as
+// an agent listing its bases. SQL filters apply before pagination and counts.
+func departmentKBQuery(ctx context.Context, db *gorm.DB, column string) *gorm.DB {
+	query := db.WithContext(ctx)
+	if ids, restricted := types.KnowledgeBaseScopeIDs(ctx); restricted {
+		query = query.Where(column+" IN ?", ids)
+	}
+	return query
+}
+
 // GetKnowledgeBaseByID gets a knowledge base by id (no tenant scope; caller must enforce isolation where needed)
 func (r *knowledgeBaseRepository) GetKnowledgeBaseByID(ctx context.Context, id string) (*types.KnowledgeBase, error) {
 	var kb types.KnowledgeBase
-	if err := r.db.WithContext(ctx).Where("id = ?", id).First(&kb).Error; err != nil {
+	if err := departmentKBQuery(ctx, r.db, "id").Where("id = ?", id).First(&kb).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrKnowledgeBaseNotFound
 		}
@@ -42,7 +78,7 @@ func (r *knowledgeBaseRepository) GetKnowledgeBaseByID(ctx context.Context, id s
 // GetKnowledgeBaseByIDAndTenant gets a knowledge base by id only if it belongs to the given tenant (enforces tenant isolation)
 func (r *knowledgeBaseRepository) GetKnowledgeBaseByIDAndTenant(ctx context.Context, id string, tenantID uint64) (*types.KnowledgeBase, error) {
 	var kb types.KnowledgeBase
-	if err := r.db.WithContext(ctx).Where("id = ? AND tenant_id = ?", id, tenantID).First(&kb).Error; err != nil {
+	if err := departmentKBQuery(ctx, r.db, "id").Where("id = ? AND tenant_id = ?", id, tenantID).First(&kb).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrKnowledgeBaseNotFound
 		}
@@ -57,7 +93,7 @@ func (r *knowledgeBaseRepository) GetKnowledgeBaseByIDs(ctx context.Context, ids
 		return []*types.KnowledgeBase{}, nil
 	}
 	var kbs []*types.KnowledgeBase
-	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&kbs).Error; err != nil {
+	if err := departmentKBQuery(ctx, r.db, "id").Where("id IN ?", ids).Find(&kbs).Error; err != nil {
 		return nil, err
 	}
 	return kbs, nil
@@ -66,7 +102,7 @@ func (r *knowledgeBaseRepository) GetKnowledgeBaseByIDs(ctx context.Context, ids
 // ListKnowledgeBases lists all knowledge bases
 func (r *knowledgeBaseRepository) ListKnowledgeBases(ctx context.Context) ([]*types.KnowledgeBase, error) {
 	var kbs []*types.KnowledgeBase
-	if err := r.db.WithContext(ctx).Find(&kbs).Error; err != nil {
+	if err := departmentKBQuery(ctx, r.db, "id").Find(&kbs).Error; err != nil {
 		return nil, err
 	}
 	return kbs, nil
@@ -84,7 +120,7 @@ func (r *knowledgeBaseRepository) ListKnowledgeBasesByTenantID(
 	ctx context.Context, tenantID uint64,
 ) ([]*types.KnowledgeBase, error) {
 	var kbs []*types.KnowledgeBase
-	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND is_temporary = ?", tenantID, false).
+	if err := departmentKBQuery(ctx, r.db, "id").Where("tenant_id = ? AND is_temporary = ?", tenantID, false).
 		Order("created_at DESC").Find(&kbs).Error; err != nil {
 		return nil, err
 	}
@@ -195,7 +231,12 @@ func (r *knowledgeBaseRepository) UpdateKnowledgeBaseGeneratedProfile(
 
 // DeleteKnowledgeBase deletes a knowledge base
 func (r *knowledgeBaseRepository) DeleteKnowledgeBase(ctx context.Context, id string) error {
-	return r.db.WithContext(ctx).Where("id = ?", id).Delete(&types.KnowledgeBase{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ?", id).Delete(&types.KnowledgeBase{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("knowledge_base_id = ?", id).Delete(&types.KnowledgeFolder{}).Error
+	})
 }
 
 // CountByVectorStoreID counts active knowledge bases that are bound to the

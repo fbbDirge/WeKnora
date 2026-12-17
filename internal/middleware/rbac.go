@@ -69,10 +69,9 @@ func RequireRole(min types.TenantRole, cfg *config.Config) gin.HandlerFunc {
 	warnOnNilConfig(cfg)
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
-		// API-key principals are authorized solely by the APIKeyGate
-		// (role + KB scope + default-deny). The JWT role ladder does not
-		// apply to a machine principal, so short-circuit here.
-		if _, ok := types.TenantAPIKeyScopeFromContext(ctx); ok {
+		// Unbound machine principals rely on the API-key gate. A bound
+		// workspace key must also satisfy its member's current role.
+		if scope, ok := types.TenantAPIKeyScopeFromContext(ctx); ok && scope.BoundUserID == "" {
 			c.Next()
 			return
 		}
@@ -86,7 +85,7 @@ func RequireRole(min types.TenantRole, cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		uid, _ := types.UserIDFromContext(ctx)
-		if !rbacEnforcementEnabled(cfg) {
+		if !rbacEnforcementEnabled(ctx, cfg) {
 			logger.Warnf(ctx,
 				"[rbac] role insufficient (logged but not enforced): user=%s have=%s need=%s path=%s",
 				uid, role, min, c.Request.URL.Path)
@@ -117,9 +116,7 @@ func RequireRole(min types.TenantRole, cfg *config.Config) gin.HandlerFunc {
 // (for example built-in models) that system administrators must be able to
 // maintain independently of their role in the active tenant.
 //
-// API-key behavior remains identical to RequireRole: the APIKeyGate is the
-// source of truth for machine principals, so they short-circuit the role
-// check here as well.
+// Bound workspace keys pass through the same member-role check as RequireRole.
 func RequireRoleOrSystemAdmin(min types.TenantRole, cfg *config.Config) gin.HandlerFunc {
 	requireRole := RequireRole(min, cfg)
 	return func(c *gin.Context) {
@@ -195,8 +192,9 @@ func RequireSystemAdmin(cfg *config.Config) gin.HandlerFunc {
 // is responsible for translating the URL into the resource's creator
 // user ID (see CreatorLookup for the return-value contract).
 //
-// API-key principals skip this human ownership gate; route capabilities and
-// allowed KB scope remain mandatory. For human callers, decision order is:
+// A user-bound API key must satisfy ownership as its bound member in addition
+// to the route capability. Unbound machine principals rely on the API-key gate.
+// For callers subject to ownership checks, the decision order is:
 //  1. role >= min -> allow without running lookup.
 //  2. cross-tenant superuser -> allow without running lookup.
 //  3. enforcement off -> log, allow without running lookup. This is the
@@ -254,8 +252,12 @@ func RequireOwnershipOrRole(min types.TenantRole, lookup CreatorLookup, cfg *con
 // role-only checks (logging, fast paths), but rejection is downgraded
 // to a warning and ownership lookups are skipped entirely so the dormant
 // rollout window incurs no per-request DB cost.
-func rbacEnforcementEnabled(cfg *config.Config) bool {
-	return cfg != nil && cfg.Tenant.IsRBACEnforced()
+func rbacEnforcementEnabled(ctx context.Context, cfg *config.Config) bool {
+	// A workspace that opts into department permissions also needs its role
+	// and ownership checks, including when the global rollout is disabled.
+	scope, _ := types.TenantAPIKeyScopeFromContext(ctx)
+	return scope.BoundUserID != "" || types.PrincipalAuthSourceFromContext(ctx) == types.AuthSourceDSHEnterprise ||
+		types.DepartmentKBRestricted(ctx) || cfg != nil && cfg.Tenant.IsRBACEnforced()
 }
 
 // ErrOwnershipForbidden is returned by EvaluateOwnershipOrRole when the
@@ -281,13 +283,13 @@ func EvaluateOwnershipOrRole(
 
 func ownershipRequestFromContext(ctx context.Context, cfg *config.Config) access.OwnershipRequest {
 	caller := types.CallerFromContext(ctx)
-	_, apiKey := types.TenantAPIKeyScopeFromContext(ctx)
+	scope, apiKey := types.TenantAPIKeyScopeFromContext(ctx)
 	return access.OwnershipRequest{
 		UserID:               caller.UserID,
 		Role:                 caller.Role,
-		APIKey:               apiKey,
+		APIKey:               apiKey && scope.BoundUserID == "",
 		CrossTenantSuperuser: IsCrossTenantSuperuser(ctx, cfg),
-		Enforce:              rbacEnforcementEnabled(cfg),
+		Enforce:              rbacEnforcementEnabled(ctx, cfg),
 	}
 }
 

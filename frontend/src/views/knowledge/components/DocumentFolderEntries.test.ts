@@ -128,6 +128,7 @@ function mountView(file: URL, props: Record<string, unknown>) {
   const renderer = hostRenderer()
   const app = renderer.createApp(loadView(file), {
     canEdit: false,
+    canDelete: false,
     canDownload: false,
     canMutateKnowledge: false,
     moveMenuMode: 'normal',

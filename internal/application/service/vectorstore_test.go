@@ -936,6 +936,8 @@ func (r *realStoreRepo) ExistsByEndpointAndIndex(_ context.Context, _ uint64, _ 
 // vector-store service (only CountByVectorStoreID is exercised here).
 type realKBRepo struct{ db *gorm.DB }
 
+func (*realKBRepo) CopyKnowledgeFolders(context.Context, uint64, string, string) error { return nil }
+
 func (r *realKBRepo) UpdateKnowledgeBaseGeneratedProfile(
 	ctx context.Context, id string, profile *types.KnowledgeBaseProfile,
 ) error {

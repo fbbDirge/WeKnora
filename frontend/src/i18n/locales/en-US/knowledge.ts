@@ -115,6 +115,10 @@ export default {
     tagUpdateSuccess: 'Tag updated successfully',
     tagEditDialogHeading: 'Edit tags',
     folderTree: {
+      create: 'New folder',
+      createSuccess: 'Folder created',
+      createFailed: 'Could not create the folder',
+      invalidName: 'Use a single folder name. Check for separators, trailing dots, or an overly long path.',
       totalDocuments: '{count} documents total',
       countHint: '{direct} documents in this folder; {total} including subfolders',
       filteredCount: '{count} matching documents',

@@ -32,6 +32,7 @@ function isKbModelReady(kb: any): boolean {
  */
 export const useChatResourcesStore = defineStore('chatResources', () => {
   const rawKnowledgeBases = ref<any[]>([])
+  const departmentRestricted = ref(false)
   const agents = ref<CustomAgent[]>([])
   const disabledOwnAgentIds = ref<string[]>([])
   const allModels = ref<ModelConfig[]>([])
@@ -44,10 +45,11 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
   const knowledgeBasesResource = createCachedResource(
     async () => {
       const res: any = await listKnowledgeBases()
-      return res?.data && Array.isArray(res.data) ? (res.data as any[]) : []
+      return { bases: Array.isArray(res?.data) ? res.data : [], restricted: res?.department_restricted === true }
     },
-    (data) => {
-      rawKnowledgeBases.value = data
+    ({ bases, restricted }) => {
+      rawKnowledgeBases.value = bases
+      departmentRestricted.value = restricted
     },
   )
 
@@ -167,6 +169,7 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
     if (creator !== 'all') {
       if (force) void ensureKnowledgeBases(true).catch(() => {})
       const res: any = await listKnowledgeBases({ creator })
+      departmentRestricted.value = res?.department_restricted === true
       return res?.data && Array.isArray(res.data) ? res.data : []
     }
     await ensureKnowledgeBases(force)
@@ -281,6 +284,7 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
     if (keys.length === 0) {
       ;(Object.keys(resources) as ResourceKey[]).forEach((k) => resources[k].invalidate())
       rawKnowledgeBases.value = []
+      departmentRestricted.value = false
       agents.value = []
       disabledOwnAgentIds.value = []
       allModels.value = []
@@ -319,6 +323,7 @@ export const useChatResourcesStore = defineStore('chatResources', () => {
 
   return {
     rawKnowledgeBases,
+    departmentRestricted,
     validKnowledgeBases,
     agents,
     disabledOwnAgentIds,

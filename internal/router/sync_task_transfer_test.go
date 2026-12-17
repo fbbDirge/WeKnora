@@ -47,6 +47,7 @@ func newLiteTransferHarness(t *testing.T) *liteTransferHarness {
 	require.NoError(t, db.AutoMigrate(
 		&types.Tenant{},
 		&types.KnowledgeBase{},
+		&types.KnowledgeFolder{},
 		&types.Knowledge{},
 		&types.Chunk{},
 		&types.KnowledgeTag{},

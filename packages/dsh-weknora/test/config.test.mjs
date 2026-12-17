@@ -14,10 +14,11 @@ test('an empty config resolves to documented defaults', () => {
   const config = resolveConfig(undefined)
   assert.equal(config.baseUrl, 'http://localhost:8080/api/v1')
   assert.equal(config.maxResults, 8)
+  assert.equal(config.maxUploadBytes, 50 * 1024 * 1024)
   assert.equal(config.toolPrefix, 'weknora')
   assert.equal(config.resourceUrls, 'public')
   assert.deepEqual(config.knowledgeBaseIds, [])
-  assert.deepEqual(config.tools, { listKnowledgeBases: true, search: true, readDocument: true, ask: true })
+  assert.deepEqual(config.tools, { listKnowledgeBases: true, search: true, readDocument: true, upload: true, ask: true })
 })
 
 test('resourceUrls handle remains an explicit opt-out', () => {
@@ -40,7 +41,7 @@ test('a bad row fails the load and names every violation', () => {
 
 test('disabling every tool is refused', () => {
   assert.throws(
-    () => resolveConfig({ tools: { listKnowledgeBases: false, search: false, readDocument: false, ask: false } }),
+    () => resolveConfig({ tools: { listKnowledgeBases: false, search: false, readDocument: false, upload: false, ask: false } }),
     /at least one tool must stay enabled/,
   )
 })
@@ -50,4 +51,11 @@ test('blank strings collapse to unset rather than empty headers', () => {
   assert.equal(config.apiKey, undefined)
   assert.equal(config.tenantId, undefined)
   assert.equal(config.agentId, 'agent-7')
+})
+
+test('uploads accept a configurable positive, whole-byte limit', () => {
+  assert.equal(resolveConfig({ maxUploadBytes: 128 }).maxUploadBytes, 128)
+  for (const value of [0, -2, 0.5, '5', Infinity]) {
+    assert.throws(() => resolveConfig({ maxUploadBytes: value }), /maxUploadBytes must be a positive integer/)
+  }
 })

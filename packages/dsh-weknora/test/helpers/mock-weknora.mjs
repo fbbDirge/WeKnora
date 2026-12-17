@@ -153,14 +153,26 @@ export async function startMockWeknora(options = {}) {
     const url = new URL(request.url, 'http://mock.invalid')
     const chunks = []
     request.on('data', chunk => chunks.push(chunk))
-    request.on('end', () => {
-      const rawBody = Buffer.concat(chunks).toString('utf8')
+    request.on('end', async () => {
+      const rawBody = Buffer.concat(chunks)
+      const contentType = request.headers['content-type'] ?? ''
       let body = {}
-      if (rawBody !== '') {
+      if (contentType.startsWith('multipart/form-data')) {
         try {
-          body = JSON.parse(rawBody)
+          const form = await new Response(rawBody, { headers: { 'content-type': contentType } }).formData()
+          const file = form.get('file')
+          if (file && typeof file !== 'string') {
+            body.file = { name: file.name, bytes: Buffer.from(await file.arrayBuffer()) }
+          }
+          body.channel = form.get('channel')
         } catch {
-          body = { _unparsed: rawBody }
+          // The upload route below rejects malformed forms as a missing file.
+        }
+      } else if (rawBody.length > 0) {
+        try {
+          body = JSON.parse(rawBody.toString('utf8'))
+        } catch {
+          body = { _unparsed: rawBody.toString('utf8') }
         }
       }
       requests.push({
@@ -194,6 +206,22 @@ export async function startMockWeknora(options = {}) {
       const forced = failures.get(url.pathname)
       if (forced !== undefined) {
         json(forced, { success: false, error: { message: `forced failure for ${url.pathname}` } })
+        return
+      }
+
+      const upload = /^\/api\/v1\/knowledge-bases\/([^/]+)\/knowledge\/file$/.exec(url.pathname)
+      if (request.method === 'POST' && upload) {
+        const kbId = decodeURIComponent(upload[1])
+        if (!KNOWLEDGE_BASES.some(kb => kb.id === kbId)) {
+          json(404, { success: false, error: { message: 'knowledge base not found' } })
+        } else if (!body.file?.name) {
+          json(400, { success: false, error: { message: 'file is required' } })
+        } else {
+          json(200, {
+            success: true,
+            data: { id: 'doc-uploaded', knowledge_base_id: kbId, file_name: body.file.name, parse_status: 'pending' },
+          })
+        }
         return
       }
 

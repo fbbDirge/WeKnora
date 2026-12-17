@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -41,6 +42,26 @@ func (r *resourceRepository) GetMessageFileBindings(
 		Distinct("k.knowledge_base_id").Pluck("k.knowledge_base_id", &result.KnowledgeBaseIDs).Error
 	if err != nil {
 		return nil, err
+	}
+	if _, restricted := types.KnowledgeBaseScopeIDs(ctx); restricted {
+		caller := types.CallerFromContext(ctx)
+		sessionOwner := caller.UserID
+		if _, key := types.TenantAPIKeyScopeFromContext(ctx); key {
+			sessionOwner = types.SessionOwnerIDFromContext(ctx)
+		}
+		if caller.TenantID == tenantID && sessionOwner != "" {
+			var count int64
+			err = r.db.WithContext(ctx).Table("resource_bindings AS b").
+				Joins("JOIN temporary_documents AS d ON d.id = b.owner_id AND d.tenant_id = b.tenant_id").
+				Joins("JOIN sessions AS s ON s.id = d.session_id AND s.tenant_id = d.tenant_id").
+				Where("b.resource_id = ? AND b.tenant_id = ? AND b.owner_type = ?", resourceID, tenantID, types.ResourceOwnerTemporaryDocument).
+				Where("s.user_id = ? AND s.deleted_at IS NULL AND d.deleted_at IS NULL AND d.expires_at > ?", sessionOwner, time.Now()).
+				Count(&count).Error
+			if err != nil {
+				return nil, err
+			}
+			result.CallerAttachment = count > 0
+		}
 	}
 	if messageID != "" {
 		var count int64

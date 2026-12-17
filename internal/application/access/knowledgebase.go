@@ -101,14 +101,30 @@ func ResolveKB(ctx context.Context, request KBRequest, kb *types.KnowledgeBase, 
 	if kb == nil || kb.ID == "" {
 		return nil, ErrNotFound
 	}
-	if err := types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, kb.ID); err != nil {
+	if err := types.AuthorizeKnowledgeBaseIDs(ctx, kb.ID); err != nil {
 		return nil, err
 	}
 	request.Caller = request.Caller.Normalize()
 	if caller, ok := ctx.Value(types.CallerContextKey).(types.Caller); ok && caller != request.Caller {
 		return nil, ErrForbidden
 	}
+	department, restricted := types.DepartmentKBPermission(ctx, kb.ID)
+	if restricted {
+		if request.Caller.Role == types.TenantRoleViewer {
+			department = types.OrgRoleViewer
+		} else if department == types.OrgRoleEditor && request.Caller.UserID != "" &&
+			kb.TenantID == request.Caller.TenantID && kb.CreatorID == request.Caller.UserID {
+			// Keep the creator's existing management rights on an editable KB.
+			department = types.OrgRoleAdmin
+		}
+	}
 	grant := func(permission types.OrgMemberRole) (*KBAccess, error) {
+		if restricted {
+			permission = types.MinOrgRole(permission, department)
+			if !permission.HasPermission(required) {
+				return nil, ErrForbidden
+			}
+		}
 		return &KBAccess{
 			KnowledgeBase: kb, Caller: request.Caller,
 			EffectiveTenantID: kb.TenantID, Permission: permission, operationPermission: required,

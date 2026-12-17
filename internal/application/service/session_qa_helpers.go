@@ -73,10 +73,10 @@ func (s *sessionService) resolveKnowledgeBases(
 		kbIDs = s.resolveKnowledgeBasesFromAgent(ctx, customAgent, req.Session.TenantID)
 	}
 
-	if err := types.AuthorizeTenantAPIKeyKnowledgeTargets(ctx, requestedKBIDs, req.KnowledgeIDs); err != nil {
+	if err := types.AuthorizeKnowledgeTargets(ctx, requestedKBIDs, req.KnowledgeIDs); err != nil {
 		return nil, nil, err
 	}
-	kbIDs, err = types.FilterKnowledgeBasesForTenantAPIKeyScope(ctx, requestedKBIDs, kbIDs)
+	kbIDs, err = types.FilterKnowledgeBaseScope(ctx, requestedKBIDs, kbIDs)
 	if err != nil {
 		return nil, nil, err
 	}

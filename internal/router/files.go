@@ -182,6 +182,10 @@ func newFileServeHandler(
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: workspace context missing"})
 			return
 		}
+		if err := access.AuthorizeDepartmentFile(c.Request.Context(), resourceCatalog, tenant.ID, filePath, ""); err != nil {
+			c.Status(http.StatusForbidden)
+			return
+		}
 		filePath, resourceResolved, ok := resolveCatalogResource(c, resourceCatalog, filePath, tenant.ID)
 		if !ok {
 			return
@@ -217,7 +221,7 @@ func newFileServeHandler(
 		}
 
 		contentType, inline := secutils.SafeContentTypeByFilename(filePath)
-		streamStoredFile(c, reader, contentType, inline, "public, max-age=86400", "/files", filePath)
+		streamStoredFile(c, reader, contentType, inline, "private, no-cache", "/files", filePath)
 	}
 }
 

@@ -136,3 +136,24 @@ func (r *folderMoveRepoStub) GetKnowledgeBatch(
 	}
 	return rows, nil
 }
+
+func (r *folderMoveRepoStub) CreateKnowledgeFolder(_ context.Context, _ uint64, _ string, folderPath string) (bool, error) {
+	created := r.movedTo != folderPath
+	r.movedTo = folderPath
+	return created, nil
+}
+
+func TestCreateKnowledgeFolderRequiresCanonicalPathAndKBWrite(t *testing.T) {
+	repo := &folderMoveRepoStub{}
+	svc := &knowledgeService{repo: repo, kbService: &writeKBLookup{kb: &types.KnowledgeBase{ID: "kb-1", TenantID: 1}}}
+	ctx := folderMoveContext()
+	for _, invalid := range []string{"", "../../资料", "资料//测试", "资料/..", "/资料", "name\nline"} {
+		require.Error(t, svc.CreateKnowledgeFolder(ctx, "kb-1", invalid))
+	}
+	read := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(1))
+	require.Error(t, svc.CreateKnowledgeFolder(read, "kb-1", "仅限阅读"))
+	require.Empty(t, repo.movedTo)
+	require.NoError(t, svc.CreateKnowledgeFolder(ctx, "kb-1", "资料/测试"))
+	require.Equal(t, "资料/测试", repo.movedTo)
+	require.Error(t, svc.CreateKnowledgeFolder(ctx, "kb-1", "资料/测试"))
+}

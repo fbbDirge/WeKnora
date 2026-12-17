@@ -199,7 +199,7 @@ func RequireKBAccess(
 		}
 
 		ctx := c.Request.Context()
-		if err := types.AuthorizeTenantAPIKeyKnowledgeBases(ctx, kbID); err != nil {
+		if err := types.AuthorizeKnowledgeBaseIDs(ctx, kbID); err != nil {
 			_ = c.Error(err)
 			c.Abort()
 			return
@@ -287,4 +287,24 @@ func resolveKBAccess(
 		return nil, err
 	}
 	return access.ResolveKB(ctx, request, kb, requiredPermission, kbShareService, agentShareService)
+}
+
+// RequireDepartmentKBShareAccess keeps organization share operations in the
+// caller's workspace. The ownership guard still authorizes every mutation.
+func RequireDepartmentKBShareAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		role, restricted := types.DepartmentKBPermission(c.Request.Context(), c.Param("id"))
+		if restricted {
+			required := types.OrgRoleEditor
+			if c.Request.Method == "GET" {
+				required = types.OrgRoleViewer
+			}
+			if !role.HasPermission(required) {
+				_ = c.Error(apperrors.NewForbiddenError("Permission group does not allow this knowledge base operation"))
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
+	}
 }

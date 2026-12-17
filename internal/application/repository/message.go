@@ -431,7 +431,7 @@ func (r *messageRepository) SearchMessagesByKeyword(
 	// Matches the scoping used when listing sessions, including the legacy
 	// allowance for tenant-level sessions created before per-user ownership.
 	if ownerID != "" {
-		query = query.Where("(sessions.user_id = ? OR sessions.user_id IS NULL OR sessions.user_id = '')", ownerID)
+		query = query.Where(sessionOwnerPredicate("sessions.user_id", ownerID), ownerID)
 	}
 
 	if len(sessionIDs) > 0 {
@@ -467,9 +467,7 @@ func (r *messageRepository) OwnedSessionIDs(
 		Where("tenant_id = ? AND kind = ''", tenantID).
 		Where("deleted_at IS NULL").
 		Where("id IN ?", sessionIDs)
-	if ownerID != "" {
-		query = query.Where("(user_id = ? OR user_id IS NULL OR user_id = '')", ownerID)
-	}
+	query = applySessionUserScope(query, ownerID)
 	if err := query.Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}

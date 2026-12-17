@@ -158,9 +158,9 @@ PUT 成功返回 `{"success":true,"data":{...保存后的六项配置...},"messa
 
 ### GET /api/v1/tenants/:id/api-keys
 
-用途：列出空间 API key（掩码显示）。权限：Owner，仅 JWT（API key 默认拒绝）。Handler: `internal/handler/tenant.go`
+当前空间的活跃 Owner 可以使用登录 JWT 列出空间 API Key。每条记录包含凭据 `api_key` 和绑定成员 `bound_user_id`。升级前创建的 Key 缺少绑定成员时会暂停认证，Owner 可以通过下方 PUT 接口绑定成员，恢复原凭据。
 
-响应：200 `{"success":true,"data":[{id,scope_type,name,api_key(掩码),full_access,knowledge_base_ids,capabilities,last_used_at,expires_at,created_at}]}`
+响应为 200，`data` 数组包含 `id`、`scope_type`、`name`、`api_key`、`bound_user_id`（已绑定时返回）、`full_access`、`knowledge_base_ids`、`capabilities` 和使用、到期及创建时间。
 
 ```bash
 curl $BASE/api/v1/tenants/1/api-keys -H "Authorization: Bearer $TOKEN"
@@ -168,29 +168,30 @@ curl $BASE/api/v1/tenants/1/api-keys -H "Authorization: Bearer $TOKEN"
 
 ### POST /api/v1/tenants/:id/api-keys
 
-用途：创建空间 API key（明文仅返回一次）。权限：Owner，仅 JWT。Handler: `internal/handler/tenant.go`
+当前空间的活跃 Owner 可以使用登录 JWT 创建空间 API Key。每次调用都根据绑定成员当前的知识库权限进行校验。成员有权查看的知识库还须符合 Key 的知识库白名单，相关操作须在 Key 授予的能力范围内。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `name` | string | 是 | key 名称 |
-| `full_access` | bool | 否 | 空间全权 key（默认 false） |
+| `bound_user_id` | string | 否 | 当前空间的活跃成员 ID，省略时绑定创建者 |
+| `full_access` | bool | 否 | 默认为 false。设为 true 时，开放 API Key 支持的能力，知识库访问仍受绑定成员权限限制 |
 | `knowledge_base_ids` | []string | 否 | KB 白名单（scoped key） |
 | `capabilities` | []string | 否 | capability 列表（见总览） |
 | `expires_at_unix` | *int64 | 否 | 过期时间戳 |
 
-响应：201 `{"success":true,"data":{...,"api_key":"<明文>","token":"<明文>"}}`
+创建成功返回 201。`data.token` 为调用接口使用的凭据，`data.bound_user_id` 为绑定成员 ID。
 
 ```bash
 curl -X POST $BASE/api/v1/tenants/1/api-keys -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"name":"ingest-bot","capabilities":["ingest","retrieve"],"knowledge_base_ids":["kb-1"]}'
+  -d '{"name":"ingest-bot","bound_user_id":"<成员 ID>","capabilities":["ingest","retrieve"],"knowledge_base_ids":["kb-1"]}'
 ```
 
 ### PUT /api/v1/tenants/:id/api-keys/:key_id
 
-Owner，仅 JWT。更新已有 Key 的 name、full_access、knowledge_base_ids、capabilities、expires_at_unix，授权字段按整份配置提交；不是只改一个字段的 PATCH。expires_at_unix 省略或 null 会清除已有到期时间。更改权限后使用同一 token，新授权在后续认证时生效，不重新返回明文。
+当前空间的活跃 Owner 可以使用登录 JWT 更新 Key。在请求中提交完整的 `name`、`full_access`、`knowledge_base_ids`、`capabilities` 和 `expires_at_unix` 配置。省略 `expires_at_unix` 或传入 null 会清除到期时间。可选的 `bound_user_id` 指定新绑定成员，省略时保留原绑定。后续调用使用同一 token，并按更新后的权限校验。
 
-返回 200 `{success,data:APIKeyResponse}`，Key 脱敏；非法能力/知识库范围返回 400，不存在返回 404。
+成功返回 200，`data` 包含更新后的 Key。无效的绑定成员、能力或知识库范围返回 400，目标 Key 不存在时返回 404。
 
 ```bash
 curl -X PUT "$BASE/api/v1/tenants/1/api-keys/5" \

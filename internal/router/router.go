@@ -50,7 +50,12 @@ type RouterParams struct {
 	TenantService                interfaces.TenantService
 	TenantAPIKeyService          interfaces.TenantAPIKeyService
 	TenantMemberService          interfaces.TenantMemberService
+	PermissionGroupRepository    interfaces.PermissionGroupRepository
+	DSHConnectionRepository      interfaces.DSHConnectionRepository
+	DSHConnectionHandler         *handler.DSHConnectionHandler
+	DSHRegistryHandler           *handler.DSHRegistryHandler
 	TenantMemberHandler          *handler.TenantMemberHandler
+	PermissionGroupHandler       *handler.PermissionGroupHandler
 	TenantInvitationHandler      *handler.TenantInvitationHandler
 	AuditLogHandler              *handler.AuditLogHandler
 	AuditLogService              interfaces.AuditLogService
@@ -210,7 +215,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.POST("/api/v1/local-browser/internal", params.SessionHandler.BrowserSkillInternal)
 
 	// 认证中间件
-	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.Config))
+	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.Config, params.DSHConnectionRepository))
+	r.Use(middleware.DepartmentPermissions(params.PermissionGroupRepository, params.Config))
 
 	// 文件服务：统一代理本地/MinIO/COS/TOS存储后端（需要认证）
 	serveFilesWithResources(r, params.FileService, params.StorageBackendResolver, params.ResourceCatalog)
@@ -263,6 +269,23 @@ func NewRouter(params RouterParams) *gin.Engine {
 
 		RegisterAuthRoutes(v1, params.AuthHandler, rbacGuards)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, rbacGuards)
+		if h := params.DSHConnectionHandler; h != nil {
+			registerDSHWorkspaceRoutes(v1, h)
+		}
+		if h := params.PermissionGroupHandler; h != nil {
+			groups := v1.Group("/tenants/:id/permission-groups", h.RequireAdmin)
+			groups.GET("", h.List)
+			groups.POST("", h.Save)
+			groups.PUT("/:group_id", h.Save)
+			groups.DELETE("/:group_id", h.Delete)
+
+			perms := v1.Group("/tenants/:id/permissions", h.RequireAdmin)
+			perms.GET("/overview", h.GetOverview)
+			perms.PUT("/policy", h.SetPolicy)
+			perms.PUT("/knowledge-bases/:kb_id", h.SaveKnowledgeBasePolicy)
+			perms.PUT("/knowledge-bases/:kb_id/default", h.SetKnowledgeBaseDefaultPermission)
+			perms.PUT("/members/:user_id/groups", h.SetMemberGroups)
+		}
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
 		RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)
 		RegisterImageAttrRoutes(v1, params.KBHandler, rbacGuards)
@@ -317,6 +340,12 @@ func NewRouter(params RouterParams) *gin.Engine {
 		params.SystemHandler.BindDeploymentCapabilities(deploymentCapabilitiesFromRouter(params))
 		RegisterSystemRoutes(v1, params.SystemHandler, rbacGuards)
 		RegisterSystemAdminRoutes(v1, params.SystemHandler, params.AuditLogHandler, rbacGuards)
+		if h := params.DSHRegistryHandler; h != nil {
+			registry := v1.Group("/system/admin/dsh-connections", rbacGuards.SystemAdmin(), h.RequireWebAdmin)
+			registry.GET("/workspaces", h.Workspaces)
+			registry.GET("/:id", h.Get)
+			registry.PUT("/:id", h.Save)
+		}
 		RegisterMCPServiceRoutes(v1, params.MCPServiceHandler, params.MCPCredentialsHandler, params.MCPOAuthHandler, rbacGuards)
 		RegisterWebSearchRoutes(v1, params.WebSearchHandler, rbacGuards)
 		RegisterWebSearchProviderRoutes(v1, params.WebSearchProviderHandler, params.WebSearchCredentialsHandler, rbacGuards)
@@ -349,6 +378,18 @@ func NewRouter(params RouterParams) *gin.Engine {
 	}
 
 	return r
+}
+
+func registerDSHWorkspaceRoutes(v1 *gin.RouterGroup, h *handler.DSHConnectionHandler) {
+	connection := v1.Group("/tenants/:id/dsh-connection", h.Authorize)
+	connection.GET("", h.Get)
+	connection.PUT("", h.SaveConnection)
+	connection.PUT("/activation", h.SetActivation)
+	connection.PUT("/mappings", h.SaveMappings)
+	connection.POST("/sync/preview", h.SyncPreview)
+	connection.POST("/sync/apply", h.SyncApply)
+	connection.GET("/export", h.ExportWorkspaceRoster)
+	connection.POST("/push", h.PushToDSH)
 }
 
 // trustedProxies returns the proxy CIDRs/IPs whose X-Forwarded-For headers

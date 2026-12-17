@@ -125,6 +125,7 @@ func collaborationService(
 		&collaborationUsers{active: true},
 		&collaborationMembers{active: true},
 		&collaborationTenants{},
+		testPermissionGroups{},
 	)
 	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(7))
 	ctx = context.WithValue(ctx, types.UserIDContextKey, "u")
@@ -398,4 +399,13 @@ func TestWorkerAppliesAssistantCeilingOnlyUnderAssistantParent(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+type testPermissionGroups struct {
+	interfaces.PermissionGroupRepository
+	grants map[string]types.OrgMemberRole
+}
+
+func (p testPermissionGroups) GetUserScope(context.Context, uint64, string) (map[string]types.OrgMemberRole, error) {
+	return p.grants, nil
 }

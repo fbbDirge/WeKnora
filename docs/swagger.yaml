@@ -3590,6 +3590,9 @@ definitions:
       id:
         description: Unique task ID
         type: string
+      source_knowledge_base_id:
+        description: Workspace KB used as the evaluation template
+        type: string
       start_time:
         description: Task start time
         type: string
@@ -11979,6 +11982,11 @@ definitions:
         allOf:
         - $ref: '#/definitions/gorm.DeletedAt'
         description: Deletion time of the knowledge base
+      department_permission:
+        enum:
+        - editor
+        - viewer
+        type: string
       description:
         description: Description of the knowledge base
         type: string
@@ -12170,6 +12178,14 @@ definitions:
         x-agent-detail: true
     required:
     - name
+    type: object
+  internal_handler.KnowledgeFolderPath:
+    properties:
+      folder_path:
+        type: string
+        x-agent: folder_path
+    required:
+    - folder_path
     type: object
   internal_handler.KnowledgeSearchKnowledgeResponse:
     properties:
@@ -14514,6 +14530,8 @@ definitions:
     properties:
       api_key:
         type: string
+      bound_user_id:
+        type: string
       capabilities:
         items:
           type: string
@@ -14542,6 +14560,8 @@ definitions:
   internal_handler.tenantAPIKeyResponse:
     properties:
       api_key:
+        type: string
+      bound_user_id:
         type: string
       capabilities:
         items:
@@ -20502,7 +20522,7 @@ paths:
     get:
       consumes:
       - application/json
-      description: 返回知识库内由文件夹上传形成的目录树，包含每个文件夹的直接文档数与含子目录的总数
+      description: 返回知识库内主动创建和由文档路径形成的目录树，包含每个文件夹的直接文档数与含子目录的总数
       parameters:
       - description: 知识库ID
         in: path
@@ -20541,6 +20561,52 @@ paths:
         is documents with no folder and meta.total_document_count is every document.
         Sub-folders are not listed; filter knowledge.list by folder_path to look inside
         one.
+    post:
+      consumes:
+      - application/json
+      description: 在知识库中创建可独立保留的空文件夹，沿用文档上传权限
+      parameters:
+      - description: 知识库 ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 文件夹相对路径
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.KnowledgeFolderPath'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: 创建成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/internal_handler.DataResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/internal_handler.KnowledgeFolderPath'
+              type: object
+        "400":
+          description: 无效路径
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "403":
+          description: 权限不足
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+        "409":
+          description: 同名文件夹已存在
+          schema:
+            $ref: '#/definitions/github_com_Tencent_WeKnora_internal_errors.AppError'
+      security:
+      - Bearer: []
+      - ApiKeyAuth: []
+      summary: 新建文档文件夹
+      tags:
+      - 知识管理
     put:
       consumes:
       - application/json

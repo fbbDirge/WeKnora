@@ -6,13 +6,14 @@
  * that the harness agent loop actually called the tools and answered from what
  * they returned.
  *
- * Three scenarios run, because all three are documented paths:
+ * Four scenarios exercise the installation and its tools:
  *   A. the bundle's shipped `cordis.patch.yml`, configured only by environment
  *      variables — what a user gets straight after `dsh plugin add`.
  *   B. a profile patch that overrides the row, including a renamed tool prefix,
  *      which also proves configuration reaches the plugin.
  *   C. a row with no knowledge base scope, where the plugin resolves the full
  *      visible set itself — WeKnora refuses an unscoped search.
+ *   D. a workspace file uploaded by the real tool to a disposable knowledge base.
  *
  * Usage:
  *   node test/e2e/run-in-dsh.mjs                 # installs dsh into a cache dir
@@ -185,6 +186,34 @@ async function scenario(options) {
   }
 }
 
+async function uploadScenario(dsh, home, env, weknora) {
+  const cwd = join(home, 'upload-workspace')
+  const file = 'sample.txt'
+  const bytes = Buffer.from('DSH workspace upload fixture.\r\n知识库上传测试。\n')
+  await mkdir(cwd)
+  await writeFile(join(cwd, file), bytes)
+  const model = await startFakeModel({ upload: { tool: 'weknora_upload', args: { kb_id: 'kb-product', file_path: file } } })
+  const before = weknora.requests.length
+  try {
+    await writeFile(join(home, 'profiles', 'headless', 'cordis.patch.yml'), JSON.stringify(modelPatchRows(model.url)))
+    const boot = await run(dsh, ['--profile', 'headless', '请把工作区的 sample.txt 上传到指定的知识库 kb-product。'], { cwd, env })
+    assert.equal(boot.code, 0, `upload scenario must exit successfully:\n${boot.stderr}`)
+    assert.ok(model.requests[0]?.offeredTools.includes('weknora_upload'), 'the model must receive the upload tool schema')
+    const uploads = weknora.requests.slice(before).filter(call => call.path === '/api/v1/knowledge-bases/kb-product/knowledge/file')
+    assert.equal(uploads.length, 1, 'one upload must reach the selected knowledge base')
+    const [upload] = uploads
+    assert.equal(upload.method, 'POST')
+    assert.equal(upload.headers['x-api-key'], API_KEY)
+    assert.match(upload.headers['content-type'], /^multipart\/form-data;\s*boundary=/)
+    assert.deepEqual(upload.body.file, { name: file, bytes })
+    assert.equal(upload.body.channel, 'api')
+    assert.match(boot.stdout, /doc-uploaded/, 'the model must receive and return the server-assigned knowledge ID')
+    log('# PASS (D · workspace upload): the real agent uploaded the original file bytes and received its knowledge ID.')
+  } finally {
+    await model.close()
+  }
+}
+
 async function main() {
   if (!existsSync(join(packageDir, 'dist', 'index.js'))) {
     throw new Error('build the package first: npm run build')
@@ -258,6 +287,7 @@ async function main() {
       }],
     })
 
+    await uploadScenario(dsh, home, env, weknora)
     log('\n# ALL SCENARIOS PASSED')
   } finally {
     await weknora.close()

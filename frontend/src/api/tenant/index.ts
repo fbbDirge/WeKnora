@@ -94,6 +94,7 @@ export type TenantAPIKeyCapability =
   | 'system_audit_read'
 
 export interface TenantAPIKey {
+  bound_user_id?: string
   id: number
   scope_type?: 'tenant' | 'platform'
   name: string
@@ -111,6 +112,7 @@ export interface CreatedTenantAPIKey extends TenantAPIKey {
 }
 
 export interface CreateTenantAPIKeyPayload {
+  bound_user_id?: string
   name: string
   full_access?: boolean
   knowledge_base_ids?: string[]
@@ -119,6 +121,7 @@ export interface CreateTenantAPIKeyPayload {
 }
 
 export interface UpdateTenantAPIKeyPayload {
+  bound_user_id?: string
   name: string
   full_access: boolean
   knowledge_base_ids: string[]

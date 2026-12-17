@@ -51,6 +51,7 @@ import DocumentBatchBar from './components/DocumentBatchBar.vue';
 import AssistantActionsButton from '@/components/assistant/AssistantActionsButton.vue';
 import KbUploadSourceDropdown from './components/KbUploadSourceDropdown.vue';
 import KbFolderTree from './components/KbFolderTree.vue';
+import CreateKnowledgeFolder from './components/CreateKnowledgeFolder.vue';
 import BatchTagDialog from './components/BatchTagDialog.vue';
 import type { KnowledgeProcessOverrides } from '@/types/knowledgeProcess';
 import { useUploadConfirmStore, type UploadConfirmResult } from '@/stores/uploadConfirm';
@@ -328,7 +329,17 @@ const effectiveKBPermission = computed(() => orgStore.getKBPermission(kbId.value
 //
 // hasRole('contributor') is intentionally NOT here — being a Contributor
 // in a tenant does not by itself grant edit on someone else's KB.
+const hasDepartmentEditGrant = computed(() =>
+  (kbInfo.value?.department_permission === 'editor' || kbInfo.value?.department_permission === 'admin') &&
+  authStore.hasRole('contributor')
+);
+const hasDepartmentManageGrant = computed(() =>
+  kbInfo.value?.department_permission === 'admin' && authStore.hasRole('contributor')
+);
+
 const canEdit = computed(() => {
+  if (kbInfo.value?.department_permission === 'viewer') return false;
+  if (hasDepartmentEditGrant.value) return true;
   const permission = effectiveKBPermission.value;
   if (permission) return permissionCanEditKB(permission);
   if (isViaShare.value) return orgStore.canEditKB(kbId.value, false);
@@ -337,10 +348,14 @@ const canEdit = computed(() => {
   return orgStore.canEditKB(kbId.value, false);
 });
 
+const canUpload = computed(() => canEdit.value || hasDepartmentEditGrant.value);
+
 // Can manage (delete, settings, etc.): same permission-first rule. For
 // shared KBs only an 'admin' share grant qualifies — editor/viewer (and
 // even being the creator viewed via share) never grant delete/settings.
 const canManage = computed(() => {
+  if (kbInfo.value?.department_permission === 'viewer') return false;
+  if (hasDepartmentManageGrant.value) return true;
   const permission = effectiveKBPermission.value;
   if (permission) return permissionCanManageKB(permission);
   if (isViaShare.value) return orgStore.canManageKB(kbId.value, false);
@@ -352,26 +367,25 @@ const canManage = computed(() => {
 // The activity feed exposes owner-side actor and configuration summaries.
 // It lives in KB settings (KnowledgeBaseEditorModal) for Owner/Admin in the home tenant.
 
-// Can mutate knowledge (move / batch-delete): the backend gate for these
-// two endpoints is g.Contributor(), so the caller MUST be Contributor+
-// in their tenant on top of having KB edit permission. Without the extra
-// role check, an org-share-editor whose tenant role is Viewer would see
-// the "Move" / "Batch manage" entries and 403 on click. For shared KBs
-// the local tenant role is irrelevant — canEdit already encodes the share
-// grant, so trust it.
+// Moving, tagging, folder rename, chunk edits and reprocessing documents
+// require KB edit access (including department editor/admin grants).
 const canMutateKnowledge = computed(() => {
   if (!canEdit.value) return false;
+  if (hasDepartmentEditGrant.value) return true;
   if (isViaShare.value) return true;
   if (isOwner.value) return true;
   if (authStore.hasRole('admin')) return true;
   return authStore.hasRole('contributor');
 });
 
+const canDeleteKnowledge = computed(() => canMutateKnowledge.value || hasDepartmentEditGrant.value);
+
 // Downloading returns the original source file, which is intentionally more
 // restrictive than viewing parsed content or using the preview tab. A tenant
 // Viewer can never download; for cross-tenant KBs the effective share
 // permission must additionally be Editor or Admin.
 const canDownloadKnowledge = computed(() => {
+  if (kbInfo.value?.department_permission === 'viewer') return false;
   if (!authStore.hasRole('contributor')) return false;
   const permission = effectiveKBPermission.value;
   return !permission || permission === 'owner' || permission === 'admin' || permission === 'editor';
@@ -383,7 +397,7 @@ let { cardList, total, moreIndex, details, getKnowled, onVisibleChange: _onVisib
 const showKbDetailContextualGuide = computed(() => {
   return Boolean(kbId.value)
     && !isFAQ.value
-    && canEdit.value
+    && canUpload.value
     && !docListLoading.value
     && cardList.value.length === 0;
 });
@@ -987,7 +1001,10 @@ const loadKnowledgeFiles = (kbIdValue: string): Promise<void> => {
 
 const isCurrentKb = (targetKbId: string) => targetKbId === kbId.value;
 
+let folderTreeRequest = 0;
 const loadFolderTree = async (kbIdValue: string) => {
+  if (!isCurrentKb(kbIdValue)) return;
+  const request = ++folderTreeRequest;
   if (!kbIdValue || isFAQ.value) {
     folderTree.value = null;
     return;
@@ -995,7 +1012,7 @@ const loadFolderTree = async (kbIdValue: string) => {
   folderTreeLoading.value = true;
   try {
     const res: any = await listKnowledgeFolders(kbIdValue);
-    if (!isCurrentKb(kbIdValue)) return;
+    if (!isCurrentKb(kbIdValue) || request !== folderTreeRequest) return;
     folderTree.value = (res?.data as KnowledgeFolderTree) || null;
     // A folder can disappear (its last document was deleted or moved); fall
     // back to the root instead of leaving an empty, unreachable view.
@@ -1003,11 +1020,11 @@ const loadFolderTree = async (kbIdValue: string) => {
       selectedFolderPath.value = ROOT_FOLDER_PATH;
     }
   } catch (error) {
-    if (!isCurrentKb(kbIdValue)) return;
+    if (!isCurrentKb(kbIdValue) || request !== folderTreeRequest) return;
     console.error('Failed to load knowledge folders', error);
     folderTree.value = null;
   } finally {
-    if (isCurrentKb(kbIdValue)) {
+    if (isCurrentKb(kbIdValue) && request === folderTreeRequest) {
       folderTreeLoading.value = false;
     }
   }
@@ -1016,6 +1033,12 @@ const loadFolderTree = async (kbIdValue: string) => {
 const handleFolderSelect = (path: string) => {
   if (selectedFolderPath.value === path) return;
   selectedFolderPath.value = path;
+};
+
+const handleFolderCreated = (path: string) => {
+  MessagePlugin.success(t('knowledgeBase.folderTree.createSuccess'));
+  handleFolderSelect(path);
+  void loadFolderTree(kbId.value);
 };
 
 // ── Re-filing documents and renaming folders ──
@@ -1051,20 +1074,15 @@ const moveKnowledgeIntoFolder = async (ids: string[], folderPath: string) => {
 };
 
 const handleFolderRename = async ({ from, to }: { from: string; to: string }) => {
-  if (!kbId.value || !to || from === to) return;
+  const targetKb = kbId.value;
+  if (!targetKb || !to || from === to) return;
   if (!canMoveFolderTo(from, to)) {
     MessagePlugin.warning(t('knowledgeBase.folderTree.renameInvalid'));
     return;
   }
   try {
-    const res: any = await renameKnowledgeFolder(kbId.value, from, to);
-    const movedCount = res?.data?.moved_count ?? 0;
-    if (movedCount === 0) {
-      MessagePlugin.warning(t('knowledgeBase.folderTree.renameFailed'));
-      await loadFolderTree(kbId.value);
-      return;
-    }
-    MessagePlugin.success(t('knowledgeBase.folderTree.renameSuccess'));
+    const result = await renameKnowledgeFolder(targetKb, from, to);
+    if (!isCurrentKb(targetKb)) return;
     // Follow the folder to its new path so the user stays where they were.
     if (selectedFolderPath.value === from) {
       selectedFolderPath.value = to;
@@ -1072,8 +1090,15 @@ const handleFolderRename = async ({ from, to }: { from: string; to: string }) =>
       selectedFolderPath.value = to + selectedFolderPath.value.slice(from.length);
     }
     resetPage();
-    await loadKnowledgeFiles(kbId.value);
-    await loadFolderTree(kbId.value);
+    await loadKnowledgeFiles(targetKb);
+    await loadFolderTree(targetKb);
+    if (!isCurrentKb(targetKb)) return;
+    // Empty folders move zero documents, as does a retry after the source disappeared.
+    if (!result?.data?.moved_count && !folderExistsInTree(folderTree.value?.folders || [], to)) {
+      MessagePlugin.warning(t('knowledgeBase.folderTree.renameFailed'));
+      return;
+    }
+    MessagePlugin.success(t('knowledgeBase.folderTree.renameSuccess'));
   } catch (error: any) {
     MessagePlugin.error(error?.message || t('knowledgeBase.folderTree.renameFailed'));
   }
@@ -1285,7 +1310,7 @@ watch(() => kbId.value, (newKbId, oldKbId) => {
     folderTree.value = null;
     selectedFolderPath.value = ROOT_FOLDER_PATH;
   }
-  loadKnowledgeBaseInfo(newKbId);
+  loadKnowledgeBaseInfo(newKbId, true);
 }, { immediate: true });
 
 watch(selectedTagIds, (newVal, oldVal) => {
@@ -1862,6 +1887,7 @@ const manualEditorSuccess = ({ kbId: savedKbId }: { kbId: string; knowledgeId: s
 };
 
 const ensureDocumentKbReady = () => {
+  if (!canUpload.value) return false;
   if (isFAQ.value) {
     MessagePlugin.warning(t('knowledgeBase.operationNotSupportedForType'));
     return false;
@@ -2276,7 +2302,7 @@ const {
   itemSelector: '.knowledge-card[data-select-id], .doc-list-row[data-select-id]',
   selectedIds,
   getItemId: (el) => el.dataset.selectId || null,
-  enabled: computed(() => (canEdit.value || canDownloadKnowledge.value) && !isFAQ.value && cardList.value.length > 0),
+  enabled: computed(() => (canEdit.value || canDeleteKnowledge.value || canDownloadKnowledge.value) && !isFAQ.value && cardList.value.length > 0),
   onSelectionStart: () => {
     batchMode.value = true;
   },
@@ -2310,7 +2336,7 @@ const deleteKnowledgeDocuments = async (
   submit: () => Promise<any>,
   batch: boolean,
 ) => {
-  if (batchDeleting.value || batchReparsing.value || batchDownloading.value || ids.length === 0) return;
+  if (!canDeleteKnowledge.value || batchDeleting.value || batchReparsing.value || batchDownloading.value || ids.length === 0) return;
   const targetKbId = kbId.value;
   const generation = ++deleteGeneration;
   const isActive = () => generation === deleteGeneration && isCurrentKb(targetKbId);
@@ -2689,7 +2715,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                       </section>
                     </template>
                   </t-popup>
-                  <button v-if="viewMode === 'grid' && (canDownloadKnowledge || canMutateKnowledge) && cardList.length"
+                  <button v-if="viewMode === 'grid' && (canDownloadKnowledge || canDeleteKnowledge) && cardList.length"
                     type="button" class="doc-filter-toggle doc-batch-toggle" :class="{ active: batchMode }" :aria-pressed="batchMode"
                     :disabled="batchDeleting || batchReparsing || batchTagging || batchDownloading"
                     @click="toggleBatchMode">
@@ -2743,7 +2769,9 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                       </button>
                     </t-tooltip>
                   </div>
-                  <div v-if="canEdit" class="doc-filter-actions">
+                  <div v-if="canUpload" class="doc-filter-actions">
+                    <CreateKnowledgeFolder v-if="kbInfo?.id === kbId" :key="kbId" :kb-id="kbId"
+                      :parent-path="selectedFolderPath" @created="handleFolderCreated" />
                     <KbUploadSourceDropdown ref="uploadSourceRef" :accept-file-types="acceptFileTypes"
                       :supported-file-types="[...supportedFileTypes]" include-manual trigger-icon="add" :trigger-label="t('knowledgeBase.addDocument')"
                       trigger-class="content-bar-icon-btn" data-guide="kb-detail-add-doc"
@@ -2791,7 +2819,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                     :batch-mode="batchMode"
                     :can-edit="canEdit"
                     :can-download="canDownloadKnowledge"
-                    :can-mutate-knowledge="canMutateKnowledge"
+                    :can-delete="canDeleteKnowledge" :can-mutate-knowledge="canMutateKnowledge"
                     :trace-available-by-id="traceAvailableById"
                     :move-menu-mode="moveMenuMode"
                     :move-target-kbs="moveTargetKbs"
@@ -2817,7 +2845,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
                   <DocumentListView :kb-id="kbId" :items="cardList" :folder-options="folderOptions"
                     :sub-folders="visibleSubFolders"
                     :selected-ids="selectedIds"
-                    :can-edit="canEdit" :can-download="canDownloadKnowledge" :can-mutate-knowledge="canMutateKnowledge"
+                    :can-edit="canEdit" :can-download="canDownloadKnowledge" :can-delete="canDeleteKnowledge" :can-mutate-knowledge="canMutateKnowledge"
                     :trace-visible-ids="traceAvailableById"
                     :move-menu-mode="moveMenuMode"
                     :move-target-kbs="moveTargetKbs"
@@ -2856,7 +2884,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
               <div class="doc-batch-bar-anchor" v-show="batchMode || selectedIds.size > 0">
                 <DocumentBatchBar :count="selectedIds.size" :delete-loading="batchDeleting"
                   :reparse-loading="batchReparsing" :tag-loading="batchTagging" :download-loading="batchDownloading"
-                  :can-download="canDownloadKnowledge" :can-mutate="canMutateKnowledge"
+                  :can-download="canDownloadKnowledge" :can-delete="canDeleteKnowledge" :can-mutate="canMutateKnowledge"
                   :visible="batchMode || selectedIds.size > 0"
                   :show-move-to-folder="canEdit" :folder-options="folderOptions"
                   @cancel="handleBatchCancel" @delete="confirmBatchDelete" @reparse="confirmBatchReparse"
@@ -3062,6 +3090,7 @@ const handleKBEditorSuccess = (kbIdValue: string) => {
     border-radius: var(--app-radius-md);
     font-size: var(--app-text-md);
   }
+  .doc-filter-actions { display: flex; align-items: center; gap: 8px; }
   .doc-filter-actions :deep(.content-bar-icon-btn) {
     height: 32px;
     padding: 0 12px;

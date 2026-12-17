@@ -86,6 +86,7 @@ func TestSharedAgentScopesAgreeAcrossListSearchAndBatch(t *testing.T) {
 		ids        []string
 		expected   []string
 		restricted bool
+		department map[string]types.OrgMemberRole
 	}{
 		{name: "all", mode: "all", expected: []string{"a", "b"}},
 		{name: "selected", mode: "selected", ids: []string{"a"}, expected: []string{"a"}},
@@ -95,6 +96,9 @@ func TestSharedAgentScopesAgreeAcrossListSearchAndBatch(t *testing.T) {
 		{name: "unknown", mode: "invalid", ids: []string{"a"}},
 		{name: "API key intersects all", mode: "all", restricted: true, expected: []string{"b"}},
 		{name: "API key intersects selection", mode: "selected", ids: []string{"a"}, restricted: true},
+		{name: "bound user's department intersects all", mode: "all", restricted: true, department: map[string]types.OrgMemberRole{"b": types.OrgRoleViewer}, expected: []string{"b"}},
+		{name: "agent cannot expand disjoint grants", mode: "all", restricted: true, department: map[string]types.OrgMemberRole{"a": types.OrgRoleViewer}},
+		{name: "bound user without grants", mode: "all", restricted: true, department: map[string]types.OrgMemberRole{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			agents := &scopedAgentStub{
@@ -124,10 +128,13 @@ func TestSharedAgentScopesAgreeAcrossListSearchAndBatch(t *testing.T) {
 				c.Set(types.UserIDContextKey.String(), "user")
 				ctx := context.WithValue(c.Request.Context(), types.TenantIDContextKey, uint64(1))
 				if tt.restricted {
-					ctx = types.WithTenantAPIKeyScope(
-						ctx,
-						types.TenantAPIKeyScope{KnowledgeBaseIDs: types.StringArray{"b"}},
-					)
+					scope := types.TenantAPIKeyScope{KnowledgeBaseIDs: types.StringArray{"b"}}
+					if tt.department != nil {
+						scope.BoundUserID = "member"
+						ctx = types.WithCaller(ctx, types.Caller{TenantID: 1, UserID: scope.BoundUserID, Role: types.TenantRoleViewer})
+						ctx = types.WithDepartmentKBScope(ctx, tt.department)
+					}
+					ctx = types.WithTenantAPIKeyScope(ctx, scope)
 				}
 				c.Request = c.Request.WithContext(ctx)
 				c.Next()
@@ -242,4 +249,12 @@ type scopedBatchKBStub struct {
 
 func (*scopedBatchKBStub) GetKnowledgeBaseByID(context.Context, string) (*types.KnowledgeBase, error) {
 	return &types.KnowledgeBase{ID: "kb", TenantID: 1}, nil
+}
+
+func TestBoundKeyAgentConfigHidesOtherKnowledgeBaseIDs(t *testing.T) {
+	agent := &types.CustomAgent{Config: types.CustomAgentConfig{KBSelectionMode: "selected", KnowledgeBases: []string{"both", "key", "department"}}}
+	ctx := types.WithTenantAPIKeyScope(context.Background(), types.TenantAPIKeyScope{BoundUserID: "member", KnowledgeBaseIDs: types.StringArray{"both", "key"}})
+	ctx = types.WithDepartmentKBScope(ctx, map[string]types.OrgMemberRole{"both": types.OrgRoleEditor, "department": types.OrgRoleViewer})
+	require.Equal(t, []string{"both"}, types.VisibleAgentKnowledgeScope(ctx, agent).Config.KnowledgeBases)
+	require.Equal(t, []string{"both", "key", "department"}, agent.Config.KnowledgeBases)
 }

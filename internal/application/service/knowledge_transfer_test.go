@@ -701,7 +701,7 @@ func TestLiteTransferHonorsSyncExecutorRetryMetadata(t *testing.T) {
 
 	// ProcessKBClone retry metadata parity in Lite mode (redisClient == nil).
 	cf := liteTransferFixture(t, access.KBTransferClone)
-	require.NoError(t, cf.db.AutoMigrate(&types.KnowledgeBase{}))
+	require.NoError(t, cf.db.AutoMigrate(&types.KnowledgeBase{}, &types.KnowledgeFolder{}))
 	for _, kb := range []*types.KnowledgeBase{
 		{ID: "kb", TenantID: 7, Name: "src", Type: types.KnowledgeBaseTypeDocument},
 		{ID: "other", TenantID: 7, Name: "dst", Type: types.KnowledgeBaseTypeDocument},

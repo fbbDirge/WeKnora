@@ -1,0 +1,126 @@
+--- a/build.mjs
++++ b/build.mjs
+@@ -39,6 +39,16 @@
+ const mobileId = 'const MOBILE_CLIENT_MODULE = "dsh-mobile";'
+ if (!library.includes(mobileId)) throw Error('Mobile boot module changed')
+ library = library.replace(mobileId, 'const MOBILE_CLIENT_MODULE = '+JSON.stringify(pkg.name)+';')
++// This distribution intentionally runs without a third-party extension host.
++// Keep the paired client's manifest and event stream. Let the gateway compute
++// the actual legacy file revisions, ETag and 304 response. Leave all other
++// extension requests on the original not_found path.
++const extensionLookup = 'const extensions = this.extensions;'
++if (library.split(extensionLookup).length !== 2) throw Error('Recheck mobile extension routing')
++library = library.replace(extensionLookup, `const extensions = this.extensions ??
++  (targetInfo.kind === "manifest" || targetInfo.kind === "events"
++    ? {manifest: () => [], contentDigest: () => ""}
++    : undefined);`)
+ if (library.match(/\brequest\(\{/g)?.length!==7 || library.match(/const upstream = connect\(\{/g)?.length!==1) throw Error('Recheck all mobile upstream transports')
+ // The gateway validates the phone session/CSRF before proxying requests.
+ // Pass the actual client socket to the login service, never a forgeable header.
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "@wxg-prc-cpg/dsh-enterprise-remote",
+-  "version": "1.0.1",
++  "version": "1.0.2",
+   "description": "企业远程连接 · 通过 cpolar 和一次性二维码连接当前员工的 DSH",
+   "type": "module",
+   "license": "Apache-2.0",
+--- a/README.md
++++ b/README.md
+@@ -1,8 +1,10 @@
+-# 企业远程连接 1.0.1
++# 企业远程连接 1.0.2
+ 
+ 电脑端使用原版 DeepSeek Harness 和企业登录插件 1.3.0。手机端沿用 DSH Mobile。电脑无需安装原版 DSH Mobile 插件。此插件只开启 cpolar 通道。
+ 
+-## 从 1.0.0 更新
++## 从 1.0.0 或 1.0.1 更新
++
++1.0.2 修复配对后提示「移动扩展清单不可用」的问题。网关在完成身份校验后返回空扩展列表及旧版自定义文件版本，保留原版手机适配。此版本不加载额外的第三方移动扩展。
+ 
+ 只需在电脑端更新企业远程连接插件。更新前结束当前远程连接，更新后完全退出并重新打开 DSH，点击「远程连接」重新扫码。已有企业 cpolar Token 可继续使用。
+ 
+--- a/NOTICE
++++ b/NOTICE
+@@ -5,4 +5,5 @@
+ Modifications: separate cpolar-only entry point, enterprise-bound upstream sockets,
+ session-scoped pairing and credential lifecycle, independent desktop interface,
+ mobile-only client adaptation and mobile sign-in visibility.
++Provides an empty manifest for authenticated devices without an extension host.
+ The cpolar executable is downloaded separately and is not redistributed here.
+--- a/test/exercise.mjs
++++ b/test/exercise.mjs
+@@ -2,6 +2,7 @@
+ import {PassThrough} from 'node:stream'
+ import {readFileSync,existsSync,statSync} from 'node:fs'
+ import {request} from 'node:http'
++import {createHash} from 'node:crypto'
+ import {join} from 'node:path'
+ import assert from 'node:assert/strict'
+ import QRCode from 'qrcode'
+@@ -107,6 +108,33 @@
+   assert.equal(home.status,200,home.text.slice(0,98))
+   assert.match(home.text,/__DSH_MOBILE_FRONTEND__/)
+   checkGraph(home.text)
++  const path='/mobile-access/extensions/manifest'
++  const manifest=await send(path,null,cookie)
++  assert.equal(manifest.status,200)
++  const payload=JSON.parse(manifest.text)
++  assert.equal(payload.protocol,1)
++  assert.deepEqual(payload.extensions,[])
++  for(const [file,key] of [['custom.css','styleRevision'],['custom.js','scriptRevision']]) {
++    const res=await send('/mobile-access/'+file,null,cookie)
++    assert.equal(res.status,200)
++    assert.equal(payload.legacy[key],createHash('sha256').update(res.text).digest('hex'))
++  }
++  assert.equal((await send(path,null,cookie,{'if-none-match':manifest.headers.etag})).status,304)
++  assert.equal((await send(path,null)).status,401)
++  assert.equal((await send('/mobile-access/extensions/test/mobile.js',null,cookie)).status,404)
++  const stream=await new Promise((resolve,reject)=>{
++    const req=request({host:'127.0.0.1',port,path:'/mobile-access/extensions/events',agent:false,
++      headers:{host,origin,cookie,accept:'text/event-stream'}},resolve)
++    req.on('error',reject)
++    req.setTimeout(1500,()=>req.destroy(Error('No extension event response')))
++    req.end()
++  })
++  try {
++    assert.equal(stream.statusCode,200)
++    assert.match(stream.headers['content-type'],/^text\/event-stream/)
++  } finally { stream.destroy() }
++  console.log(mode, 'manifest OK, CSS and JS hashes match, 304 cache and SSE OK, anonymous blocked')
++
+   const account=await send('/enterprise-account/session',null,cookie)
+   assert.equal(account.status,200)
+   assert.equal(JSON.parse(account.text).mobile,true)
+--- a/test/mobile-ui.mjs
++++ b/test/mobile-ui.mjs
+@@ -61,7 +61,16 @@
+           document.head.append(style)
+         } else window.client = client
+       }}
+-      window.fetch = async()=>new Response('',{status:200})
++      window.assetCalls = []
++      window.fetch = async path=>{
++        window.assetCalls.push(path)
++        if (path==='/mobile-access/extensions/manifest') return Response.json({
++          protocol:1,extensions:[],legacy:{scriptRevision:'1',styleRevision:'1'}
++        })
++        if (path==='/mobile-access/custom.js') return new Response('window.dshMobile?.register(() => undefined)')
++        if (path==='/mobile-access/custom.css') return new Response('/* mobile */')
++        return new Response('',{status:404})
++      }
+       window.EventSource = class { addEventListener(){} close(){} }
+     })
+     await page.addScriptTag({path:resolve(root,'runtime/mobile-layout.js')})
+@@ -80,6 +89,9 @@
+     await page.waitForSelector('[data-dsh-mobile-sidebar-root]',{state:'attached'})
+     await page.waitForSelector('[data-dsh-mobile-table-scroll] table')
+     assert.equal(sha(await page.locator('style[data-plugin="dsh-mobile"]').textContent()),sha(referenceStyle))
++    await page.waitForFunction(()=>window.assetCalls.includes('/mobile-access/custom.css'))
++    assert.ok(await page.evaluate(()=>window.assetCalls.includes('/mobile-access/custom.js')))
++    assert.equal(await page.locator('[data-dsh-mobile-customization-notice]').isVisible(),false)
+     assert.equal(await page.locator('aside').evaluate(el=>el.offsetWidth),0)
+     assert.equal(await page.locator('#icons').isVisible(),false)
+     assert.ok(await page.locator('[data-dsh-mobile-toggle]').isVisible())

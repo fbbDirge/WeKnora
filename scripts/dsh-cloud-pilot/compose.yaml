@@ -1,0 +1,37 @@
+name: dsh-cloud-pilot
+services:
+  pilot:
+    image: local/dsh-cloud-pilot:0.2.3-alpha.3-login1.5.0
+    pull_policy: never
+    network_mode: none
+    user: "1000:1000"
+    environment:
+      # Load the shipped .node directly from the image. /tmp is noexec.
+      NARB_DISABLE_NATIVE_CACHE: "1"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    init: true
+    restart: "on-failure:3"
+    mem_limit: 640m
+    memswap_limit: 768m
+    cpus: 0.75
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+    volumes:
+      - home:/home/node
+    healthcheck:
+      test: ["CMD", "node", "/opt/pilot/probe.mjs"]
+      interval: 60s
+      start_period: 90s
+      start_interval: 8s
+      timeout: 12s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: 2m
+        max-file: "2"
+volumes:
+  home: {}

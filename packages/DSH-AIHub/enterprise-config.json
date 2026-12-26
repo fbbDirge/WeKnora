@@ -1,0 +1,11 @@
+{
+  "env": {
+    "DSH_ENTERPRISE_ORIGINS": "https://aihub.jianxindata.com",
+    "DSH_ENTERPRISE_MARKET_URL": "https://aihub.jianxindata.com/catalog.json",
+    "DSH_ENTERPRISE_ALLOW_CUSTOM_ORIGIN": "true",
+    "DSH_ENTERPRISE_MARKET_MODE": "enterprise",
+    "DSH_ENTERPRISE_MARKET_PERSONAL": "true",
+    "DSH_ENTERPRISE_WEKNORA_PROFILE_MODE": "employee",
+    "WEKNORA_AUTH_MODE": "enterprise-session"
+  }
+}

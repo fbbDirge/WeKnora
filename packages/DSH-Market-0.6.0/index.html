@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>DSH 插件与客户端下载 · 企业 DSH</title>
+  <link rel="icon" href="app-6b41f88674a1.png">
+  <style>
+    :root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#152849;background:#f5f7fb;line-height:1.55}
+    *{box-sizing:border-box}
+    body{margin:0}
+    main{width:min(820px,calc(100% - 40px));margin:clamp(36px,9vh,96px) auto 48px}
+    header{display:flex;align-items:center;gap:20px;margin-bottom:32px}
+    header img{width:72px;height:72px;object-fit:contain;flex:none}
+    header p{margin:0 0 3px;color:#51627a;font-size:15px;font-weight:600}
+    h1{margin:0;font-size:clamp(26px,4vw,39px);line-height:1.22;letter-spacing:-.03em}
+    .mobile-link{margin-left:auto;display:flex;align-items:center;gap:6px;white-space:nowrap;color:#234db7;font-size:15px;font-weight:600;text-decoration:none;padding:10px 0}
+    .mobile-link:hover{text-decoration:underline}
+    #mobile{scroll-margin:20px}
+    .mobile-release{display:flex;align-items:center;justify-content:space-between;gap:20px}
+    .mobile-info .download{margin-top:18px}
+    figure{margin:0;text-align:center}
+    figure img{display:block;border-radius:10px;outline:1px solid #dce3ed}
+    figcaption{margin-top:7px;color:#506079;font-size:13px}
+    article{margin:0 0 18px;background:white;border:1px solid #dce3ed;border-radius:19px;padding:clamp(20px,4vw,32px);box-shadow:0 8px 34px #213b5b08}
+    .release{display:flex;align-items:center;justify-content:space-between;gap:22px}
+    h2{font-size:21px;margin:0;line-height:1.4}
+    .meta{color:#506079;font-size:14px;margin:4px 0 0}
+    a.download{display:inline-block;background:#234db7;color:white;font-size:15px;font-weight:650;text-decoration:none;border-radius:9px;padding:11px 20px;white-space:nowrap}
+    a.download:hover{background:#163a93}
+    :focus-visible{outline:3px solid #1776d2;outline-offset:4px}
+    .instructions{border-top:1px solid #e5eaf1;margin:23px 0 12px;padding-top:17px;font-size:14px}
+    .note{margin:0 0 12px;color:#5a6678;font-size:13px}
+    details{font-size:13px;color:#455775}
+    summary{cursor:pointer;width:fit-content}
+    code{display:block;margin-top:8px;overflow-wrap:anywhere;user-select:all;font:12px/1.65 ui-monospace,Menlo,Consolas,monospace}
+    @media(max-width:550px){main{width:calc(100% - 32px)}header{gap:13px;margin-bottom:24px}header img{width:55px;height:55px}.release{align-items:stretch;flex-direction:column;gap:15px}.download{text-align:center}.instructions{margin-top:18px}}
+    @media(max-width:640px){
+      main{display:flex;flex-direction:column;margin-top:28px;overflow-wrap:anywhere}
+      header{order:-2}
+      h1{font-size:clamp(20px,6.5vw,26px)}
+      #mobile{order:-1}
+      .mobile-link,figure{display:none}
+      .mobile-info{width:100%}
+      .mobile-info .meta{font-size:clamp(13px,3.8vw,14px)}
+      .mobile-info .download{width:100%;text-align:center}
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header><img src="app-6b41f88674a1.png" alt="" width="72" height="72"><div><p>企业 DSH</p><h1>DSH 插件与客户端下载</h1></div>
+      <a class="mobile-link" href="#mobile">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <rect x="5.5" y="2" width="13" height="20" rx="2.5"/><path d="M11 18.5h2"/>
+        </svg>手机端下载
+      </a>
+    </header>
+    <p class="meta">已安装旧版市场的员工，请完全退出 DSH，下载对应系统的 ZIP 并运行一次，无需卸载。此后管理员更换服务域名时，重启 DSH 即可同步。</p>
+    <!-- enterprise-market-downloads -->
+    <article><div class="release"><div><h2>企业插件市场 · Windows</h2>
+        <p class="meta">版本 0.6.0 · 官方 DeepSeek Harness 桌面端 · ZIP · 177 KiB</p></div>
+        <a class="download" href="files/DSH-Market-0.6.0-win-a282faa2c8d5.zip" download>下载 Windows 安装包</a></div>
+        <p class="instructions">首次使用请先打开一次客户端，再完全退出。右键 ZIP 选择「全部解压」，双击 install-dsh-market.cmd。安装完成后重新打开客户端，选择左侧「企业插件市场」。</p>
+        <p class="note">首次使用只安装市场。已有登录插件将一并升级。以后更换域名只需重启客户端。</p>
+        <details><summary>查看 SHA-256 校验值</summary><code>a282faa2c8d5f9a5718437e86066a3be86d5e2b1ff81ac3650a722820d1f9bce</code></details></article>
+    <article><div class="release"><div><h2>企业插件市场 · macOS</h2>
+        <p class="meta">版本 0.6.0 · 官方 DeepSeek Harness 桌面端 · ZIP · 176 KiB</p></div>
+        <a class="download" href="files/DSH-Market-0.6.0-mac-c0a80aaae16d.zip" download>下载 Mac 安装包</a></div>
+        <p class="instructions">首次使用请先打开一次客户端，再完全退出。Apple 芯片和 Intel Mac 通用。解压 ZIP 后双击 install-dsh-market.command。安装完成后重新打开客户端，选择左侧「企业插件市场」。</p>
+        <p class="note">首次使用只安装市场。已有登录插件将一并升级。以后更换域名只需重启客户端。</p>
+        <details><summary>查看 SHA-256 校验值</summary><code>c0a80aaae16d120c1dd71d47965ac322f135973693e6d51edc41a32073f2b022</code></details></article>
+    <article><div class="release"><div><h2>企业插件市场 · 独立插件</h2>
+        <p class="meta">版本 0.6.0 · Windows 和 macOS 通用 · 118 KiB</p></div>
+        <a class="download" href="files/dsh-enterprise-market-0.6.0.tgz" download>下载 TGZ 插件包</a></div>
+        <p class="instructions">适用于手动安装或企业分发。使用上方一键安装包时无需单独下载。</p>
+        <details><summary>查看 SHA-256 校验值</summary><code>f96afd8cd7af82b3eb83e00b9a673d46a5a25e0e17485e81ffa48e86b61256b2</code></details></article>
+<!-- /enterprise-market-downloads -->
+    <article id="mobile" aria-labelledby="mobile-title">
+      <div class="mobile-release">
+        <div class="mobile-info">
+          <h2 id="mobile-title">手机端下载 · DSH Mobile</h2>
+          <p class="meta">版本 0.8.9 · Android 10 及以上 · 2.7&nbsp;MiB</p>
+          <a class="download" href="files/dsh-mobile-android-v0.8.9.apk" download>下载 Android APK</a>
+        </div>
+        <figure>
+          <img alt="用安卓手机浏览器扫码下载 DSH Mobile" width="135" height="135" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQ4AAAEOAQAAAABQysQIAAACHUlEQVR42u2aMa7cMAxEn0IDv9QCOUCOQt8sV5OP8m/ALT/AxaSgdpMuRSoiq8qw2RBDDmcoD/GX8/jGX8875B3yf4cgVSe5aUkrceZiygLApGyYkUkKByzcAtNSuIXXp+wI430ckPjjRk6BP24AY5ytC/PggmvcroSDK/u3Ws5VPVUAHa0zmkqwz5P7acEB1VbSaprRY4xx48AP4P7TPs8D4BpjNGXvOqaVUwWNxe/3Ldk7yKq0uUwrcQssPOdqOo+YS1o5pYApBbYhW2o7YcEtHEj8hRd404wUzpS0mEuSAvCcKtmQPXWdhSvcpJzLwhNPvK+uy7m5rkRdPmUqU9a5j4oWCi9w8OLwnn2086p5VNAUk/etusRN2l5pborItlxn4ZWUpPJ63SestBQoPIEpSUn5vq5cB15arki7AGqtGSqdQmcbpa3xurryA3JKn+dxPy34CACFf93Inm5ij9S5wGskJV4l11ipvnRdYFVy4bRmb0ioNZdpw9RXM+RcJVD1zCUBNjk0zah2qoBpMXdnqS1Gr9GzDcUeT7U3bjyP9karnOxc9bWtCtJLOWxDIZlkBVnDCTvGGOPcLg+YeoyT+wlX033dk7TLRKx6Lpj67uvsJbzjuQvq6sr/uJuYK7ng+tB6/Fi1OeladbHvwuryqByfuqqgo6qLO1/fF/fTkmPqcfimhdb3sLuVlrRovK8b7z803iHvkH9mhl+k0GNImY/7eAAAAABJRU5ErkJggg==">
+          <figcaption>安卓手机扫码下载</figcaption>
+        </figure>
+      </div>
+      <p class="instructions">在电脑端打开「远程连接」，用 DSH Mobile 扫描电脑上的配对码。</p>
+      <p class="note">iPhone 无需安装 APK。用相机扫描配对码，在 Safari 中打开后可添加到主屏幕。</p>
+      <details><summary>查看 SHA-256 校验值</summary><code>1b3103f42f028bbb6383ea03dd5fd075d594c239fee4865aacd682e5bb936bd0</code></details>
+    </article>
+  </main>
+</body>
+</html>

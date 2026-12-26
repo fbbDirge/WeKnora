@@ -1,0 +1,27 @@
+简信 MES · DSH 企业插件市场 1.0.1 条目回调说明
+
+MCP 服务地址
+https://mcp.mesplus.jxcrm.net/mcp
+
+OAuth 授权端点
+https://mcp.mesplus.jxcrm.net/oauth/authorize
+
+令牌端点
+https://mcp.mesplus.jxcrm.net/oauth/token
+
+桌面端 redirect_uri 格式
+http://127.0.0.1:{port}/callback
+
+示例
+http://127.0.0.1:51824/callback
+
+端口由企业插件市场 0.5.0 在员工电脑上发起授权时分配，示例端口不可写死。若 MES 后台需要设置回调校验规则，请将协议限定为 http、主机限定为 127.0.0.1、路径限定为 /callback，仅端口允许动态变化。请勿将 {port} 原样填写进只接受固定 URL 的字段。
+
+登录在运行 DSH 的同一台电脑上完成。使用授权码和 PKCE S256，授权请求与本次换票的 redirect_uri 必须完全一致。请勿转发包含 code 或 state 的实际授权链接。
+
+后台入口
+https://aihub.jianxindata.com/admin/#plugins
+插件管理 → 简信MES（jx-mes）→ 编辑 → MCP 服务地址下方 → 授权方式 → OAuth 2.0 · 简信 MES（本机回调）
+
+回环地址规范
+https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3

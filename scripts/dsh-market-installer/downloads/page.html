@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="在 DeepSeek Harness 中使用企业插件市场、知识库和业务工具。查看会议纪要、制度查询、生产跟进和手机续聊示例，下载 Windows、macOS 插件与 DSH Mobile，按平台完成安装和配对。">
+  <title>企业 DSH · 产品介绍与下载中心</title>
+  <link rel="icon" type="image/png" href="$logo">
+  <style>$styles</style>
+</head>
+<body>
+  $icons
+  <a href="#downloads" class="skip">跳到下载中心</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#overview" aria-label="企业 DSH 首页">
+        <img src="$logo" alt="" width="40" height="40"><span>企业 DSH</span>
+      </a>
+      <nav aria-label="主导航" id="navigation">
+        <a href="#overview" aria-current="location">产品介绍</a>
+        <a href="#downloads">下载中心</a>
+        <a href="#features">插件市场</a>
+        <a href="#examples">使用场景</a>
+        <a href="#install">安装指南</a>
+        <a href="#faq">常见问题</a>
+      </nav>
+      <div class="header-links">
+        <a class="mobile-link" href="#mobile" data-modal="mobile-download">
+          <svg aria-hidden="true"><use href="#phone"/></svg><span>手机端下载</span>
+        </a>
+        <a class="admin-login primary" href="https://aihub.jianxindata.com/admin/">
+          <svg aria-hidden="true"><use href="#account"/></svg><span>管理员登录</span>
+        </a>
+      </div>
+      <button type="button" class="menu" aria-label="切换导航菜单" aria-expanded="false" aria-controls="navigation" hidden>
+        <svg aria-hidden="true"><use href="#menu"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section id="overview" class="hero" aria-labelledby="product-title">
+      <div class="wrap">
+        <div class="intro">
+          <a class="announcement" href="#versions" data-modal="release-notes">
+            <span>企业插件市场 v$version</span>
+            <span>查看更新<svg aria-hidden="true"><use href="#next"/></svg></span>
+          </a>
+          <h1 id="product-title">企业 <span>DSH</span></h1>
+          <p class="tagline">让 AI 用上团队的知识和工具</p>
+          <p class="description"><span>在 DeepSeek Harness 中安装企业插件，</span><span><span>查制度原文、</span><span>跟进工单、</span><span>整理会议纪要。</span></span><span>离开电脑后，用手机继续对话。</span></p>
+          <div class="actions">
+            <a id="primary" class="button primary" href="#downloads">
+              <svg aria-hidden="true"><use href="#down"/></svg><span>前往下载中心</span>
+            </a>
+            <a class="button secondary" href="#examples">
+              <svg aria-hidden="true"><use href="#chat"/></svg><span>查看示例</span>
+            </a>
+          </div>
+          <div class="intro-help">
+            <p class="requirement">请先安装并启动一次 DeepSeek Harness 桌面端</p>
+            <a href="#install" class="text-link"><span>安装指南</span><svg aria-hidden="true"><use href="#next"/></svg></a>
+          </div>
+        </div>
+        <div class="art" aria-hidden="true">
+          <svg class="tracks" viewBox="0 0 840 560" fill="none">
+            <defs>
+              <pattern id="grid" width="179" height="85" patternUnits="userSpaceOnUse">
+                <path d="M0 0l179 85M0 85 179 0" stroke="#86b3fe" stroke-width=".8" opacity=".38"/>
+              </pattern>
+            </defs>
+            <rect x="-100" y="-120" width="1230" height="800" fill="url(#grid)"/>
+            <g stroke="#8cb5ff" stroke-width="1.55">
+              <path d="M-125 120 267 306Q285 314 302 306L875 34"/>
+              <path d="m-38 540 194-92Q174 440 194 449L282 491Q302 500 322 491L926 204"/>
+              <path d="M174 439 315 372M525 318 691 397Q703 403 717 396L1148 191"/>
+              <path d="M475 566 663 477Q685 467 705 477L990 612M635 178 808 95Q819 90 819 81V-34"/>
+            </g>
+            <g stroke="white" stroke-width="2.5" fill="#618dfc">
+              <circle cx="209" cy="278" r="4.5"/><circle cx="218" cy="418" r="4.5"/>
+              <circle cx="593" cy="168" r="4.5"/><circle cx="635" cy="342" r="5"/>
+              <circle cx="287" cy="492" r="4"/><circle cx="819" cy="63" r="4"/>
+              <circle cx="792" cy="360" r="4"/><circle cx="565" cy="523" r="4"/>
+            </g>
+          </svg>
+          <img width="1704" height="1136" src="$illustration" fetchpriority="high" alt="">
+        </div>
+      </div>
+    </section>
+
+    <section id="downloads" class="wrap block" aria-labelledby="download-heading">
+      <div class="section-heading">
+        <h2 id="download-heading">下载中心</h2>
+        <a class="text-link" href="#choice">如何选择安装包<svg aria-hidden="true"><use href="#next"/></svg></a>
+      </div>
+      <div class="packages">
+        <article id="win" class="platform">
+          <div class="platform-heading">
+            <svg aria-hidden="true" class="system"><use href="#windows"/></svg>
+            <h3>Windows</h3>
+          </div>
+          <p>企业插件市场 <span>v$version</span></p>
+          <a href="$win_url" download class="get" aria-label="下载 Windows 企业插件市场 ZIP，$win_size">
+            <svg aria-hidden="true"><use href="#down"/></svg>下载 ZIP <span>· $win_size</span>
+          </a>
+          <details class="verify">
+            <summary><svg aria-hidden="true"><use href="#shield"/></svg>SHA-256 校验值</summary>
+            <code>$win_sha</code>
+          </details>
+        </article>
+        <article id="mac" class="platform">
+          <div class="platform-heading">
+            <svg aria-hidden="true" class="system"><use href="#apple"/></svg>
+            <h3>macOS</h3>
+          </div>
+          <p>企业插件市场 <span>v$version</span></p>
+          <a href="$mac_url" download class="get" aria-label="下载 macOS 企业插件市场 ZIP，$mac_size">
+            <svg aria-hidden="true"><use href="#down"/></svg>下载 ZIP <span>· $mac_size</span>
+          </a>
+          <details class="verify">
+            <summary><svg aria-hidden="true"><use href="#shield"/></svg>SHA-256 校验值</summary>
+            <code>$mac_sha</code>
+          </details>
+        </article>
+        <article id="mobile" class="platform">
+          <div class="platform-heading">
+            <svg aria-hidden="true" class="system"><use href="#android"/></svg>
+            <h3>Android</h3>
+            <a class="qr-link" href="#install" data-guide="android" data-modal="mobile-download" aria-label="扫码下载 Android 版">
+              <svg aria-hidden="true"><use href="#qr"/></svg>
+            </a>
+          </div>
+          <p>DSH Mobile <span>v0.8.9</span></p>
+          <a href="$apk_url" download class="get" aria-label="下载 Android 10 及以上版本的 DSH Mobile APK，2.7 MiB">
+            <svg aria-hidden="true"><use href="#down"/></svg>下载 APK <span>· 2.7 MiB</span>
+          </a>
+          <details class="verify">
+            <summary><svg aria-hidden="true"><use href="#shield"/></svg>SHA-256 校验值</summary>
+            <code>1b3103f42f028bbb6383ea03dd5fd075d594c239fee4865aacd682e5bb936bd0</code>
+          </details>
+        </article>
+        <article id="tgz" class="platform">
+          <div class="platform-heading">
+            <svg aria-hidden="true" class="system"><use href="#package"/></svg>
+            <h3>独立插件</h3>
+          </div>
+          <p>手动安装与企业分发 <span>v$version</span></p>
+          <a href="$tgz_url" download class="get" aria-label="下载企业插件市场独立插件 TGZ，$tgz_size">
+            <svg aria-hidden="true"><use href="#down"/></svg>下载 TGZ <span>· $tgz_size</span>
+          </a>
+          <details class="verify">
+            <summary><svg aria-hidden="true"><use href="#shield"/></svg>SHA-256 校验值</summary>
+            <code>$tgz_sha</code>
+          </details>
+        </article>
+      </div>
+      <p class="download-note">Mac 版支持 Apple 芯片和 Intel 处理器。Android 版需要 Android 10 或更高版本。<a class="text-link" href="#install" data-guide="ios">iPhone 连接方法<svg aria-hidden="true"><use href="#next"/></svg></a></p>
+    </section>
+
+    <section id="features" class="wrap block features" aria-labelledby="features-heading">
+      <div>
+        <h2 id="features-heading">企业插件市场</h2>
+        <p class="features-intro">从桌面端左侧打开市场，按名称搜索或按类型筛选。登录企业账号后，还能看到团队专属工具。</p>
+        <div class="feature">
+          <svg aria-hidden="true"><use href="#layers"/></svg>
+          <h3>桌面插件 <span>DSH 插件</span></h3>
+          <p>为工作台添加企业登录、知识库和远程连接。把常用插件固定在侧栏，随时打开。</p>
+        </div>
+        <div class="feature">
+          <svg aria-hidden="true"><use href="#notes"/></svg>
+          <h3>团队技能 <span>Skill</span></h3>
+          <p>把会议纪要的格式、文档评审的检查项做成共享技能。装好后，直接在对话中使用。</p>
+        </div>
+        <div class="feature">
+          <svg aria-hidden="true"><use href="#plug"/></svg>
+          <h3>业务连接 <span>MCP</span></h3>
+          <p>连接简信 MES 等业务系统。用业务账号授权后，在对话中查询有权查看的工单。</p>
+        </div>
+        <div class="feature">
+          <svg aria-hidden="true"><use href="#terminal"/></svg>
+          <h3>命令行工具 <span>CLI</span></h3>
+          <p>开发和运维人员可下载指定版本的工具包，或按团队提供的命令安装。</p>
+        </div>
+      </div>
+      <figure>
+        <button class="market-shot" type="button" data-modal="market-preview" aria-label="放大查看企业插件市场示例">
+          <img src="$marketplace" loading="lazy" width="1752" height="1208" alt="企业插件市场示例，展示企业知识库、会议纪要整理、简信 MES 和远程连接">
+          <svg aria-hidden="true"><use href="#zoom"/></svg>
+        </button>
+        <figcaption>企业插件市场界面示例，实际可用工具由所在企业配置。</figcaption>
+      </figure>
+      <details class="admin-info disclosure">
+        <summary><svg aria-hidden="true"><use href="#shield"/></svg>管理员如何为团队配置 DSH？</summary>
+        <div class="info-columns">
+          <div><h3>发布工具</h3><p>在「插件管理」上架指定版本，设置通用或企业专属范围。员工登录后，在市场安装或更新。</p></div>
+          <div><h3>分配模型额度</h3><p>启用模型网关后，可分别设置员工每日额度和部门每月额度，在用量看板按员工、部门或模型查看消耗。</p></div>
+          <div><h3>管理远程设备</h3><p>超级管理员可在「远程连接」中分配设备名额、查看配对状态，或在手机遗失时撤销远程授权。</p></div>
+        </div>
+      </details>
+    </section>
+
+    <section id="examples" class="block scenarios" aria-labelledby="examples-heading">
+      <div class="wrap scenario-layout">
+        <div>
+          <h2 id="examples-heading">企业 DSH 使用场景</h2>
+          <p class="scenario-lead">选一个工作场景，看看怎样提问、能得到什么结果。</p>
+          <div class="scene-picker" role="tablist" aria-label="工作场景" hidden>
+            <button type="button" id="tab-minutes" role="tab" aria-selected="true" aria-controls="minutes">
+              <svg aria-hidden="true"><use href="#notes"/></svg>会议纪要
+            </button>
+            <button type="button" id="tab-policy" role="tab" aria-selected="false" aria-controls="policy" tabindex="-1">
+              <svg aria-hidden="true"><use href="#book"/></svg>制度查询
+            </button>
+            <button type="button" id="tab-orders" role="tab" aria-selected="false" aria-controls="orders" tabindex="-1">
+              <svg aria-hidden="true"><use href="#factory"/></svg>生产跟进
+            </button>
+            <button type="button" id="tab-continue" role="tab" aria-selected="false" aria-controls="continue" tabindex="-1">
+              <svg aria-hidden="true"><use href="#phone"/></svg>手机续聊
+            </button>
+          </div>
+        </div>
+        <div class="demo">
+          <div class="demo-bar">
+            <span><svg aria-hidden="true"><use href="#chat"/></svg>对话示例</span>
+            <button type="button" class="copy-prompt" hidden>
+              <svg aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">复制提问</span>
+            </button>
+          </div>
+          <article id="minutes" class="scene">
+            <h3>把一段会议记录变成待办清单</h3>
+            <p class="prompt">请按团队的会议纪要模板整理这段记录，列出负责人和截止时间，没定的单独标出。周五开始试用，小林周三前补齐操作手册，小周周四前完成联调，培训时间还没定。</p>
+            <div class="answer">
+              <p><strong>会议结论</strong>　周五开始试用。</p>
+              <table>
+                <thead><tr><th>待办事项</th><th>负责人</th><th>截止时间</th></tr></thead>
+                <tbody>
+                  <tr><td>补齐操作手册</td><td>小林</td><td>周三前</td></tr>
+                  <tr><td>完成联调</td><td>小周</td><td>周四前</td></tr>
+                </tbody>
+              </table>
+              <p><strong>待确认</strong>　培训时间和安排人。</p>
+            </div>
+            <p class="setup">先<a href="#install" data-guide="desktop">安装企业插件市场</a>，在「Skill」里找到并安装团队的纪要模板，再粘贴自己的会议记录。</p>
+          </article>
+          <article id="policy" class="scene">
+            <h3>从报销制度里找到答案和原文</h3>
+            <p class="prompt">请查企业知识库。出差住了两晚，酒店只开了一张合并发票，报销还要附什么材料？请注明制度名称和原文出处。</p>
+            <div class="answer">
+              <p>请向酒店索取一份<strong>住宿明细单</strong>，和发票一起提交。记得核对两晚的房费是否分开列明。</p>
+              <blockquote>多晚合并开票时，须附住宿明细单，注明入住人、入住和离店日期及每晚房费。</blockquote>
+              <p class="source"><svg aria-hidden="true"><use href="#book"/></svg>《差旅报销办法》第四条 · 示例制度</p>
+            </div>
+            <p class="setup">安装 WeKnora 知识库插件，<a href="#sign-in">登录企业账号</a>并确认文档权限。报销时请核对所在企业的现行制度。</p>
+          </article>
+          <article id="orders" class="scene">
+            <h3>开生产例会前，找出未完工的工单</h3>
+            <p class="prompt">请从简信 MES 查询今天计划完工的工单，只列出尚未完成的，按剩余数量从多到少排列。只查询，不修改数据。</p>
+            <div class="answer">
+              <p>今天还有 <strong>2 张工单</strong>未完成，合计剩余 <strong>140 件</strong>。</p>
+              <table>
+                <thead><tr><th>工单</th><th>计划</th><th>已完成</th><th>剩余</th></tr></thead>
+                <tbody>
+                  <tr><td>MO-1026</td><td>500</td><td>400</td><td><strong>100</strong></td></tr>
+                  <tr><td>MO-1028</td><td>200</td><td>160</td><td><strong>40</strong></td></tr>
+                </tbody>
+              </table>
+              <p>可先向车间确认 MO-1026 的预计完工时间。</p>
+            </div>
+            <p class="setup">企业需先接入简信 MES。在市场中安装对应的 MCP，再用有工单查询权限的账号<a href="#mes-auth">完成授权</a>。</p>
+          </article>
+          <article id="continue" class="scene">
+            <h3>在手机上接着整理电脑里的纪要</h3>
+            <p class="prompt">接着刚才的会议纪要，帮我写一条适合发到工作群的提醒。保留负责人和截止时间，最后请大家确认培训时间。</p>
+            <div class="answer">
+              <p>大家好，周五开始试用，准备工作请按以下时间完成。</p>
+              <ul><li>小林，周三前补齐操作手册。</li><li>小周，周四前完成联调。</li></ul>
+              <p>培训时间还没定，请大家在群里回复方便参加的时段，谢谢！</p>
+            </div>
+            <p class="setup">在电脑端打开「远程连接」，<a href="#install" data-guide="mobile">配对手机</a>后打开原会话。电脑保持唤醒和联网，DSH 保持登录。</p>
+          </article>
+          <p class="demo-caption">以上为演示数据。复制提问后，可在自己的 DSH 会话里替换示例内容。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="guide block" aria-labelledby="guide-heading">
+      <div class="wrap">
+        <h2 id="guide-heading">安装指南</h2>
+        <fieldset>
+          <legend class="sr-only">选择安装平台</legend>
+          <input class="sr-only" id="guide-win" type="radio" name="guide" checked>
+          <label for="guide-win">Windows</label>
+          <input class="sr-only" id="guide-mac" type="radio" name="guide">
+          <label for="guide-mac">macOS</label>
+          <input class="sr-only" id="guide-android" type="radio" name="guide">
+          <label for="guide-android">Android</label>
+          <input class="sr-only" id="guide-ios" type="radio" name="guide">
+          <label for="guide-ios">iPhone</label>
+
+          <ol class="steps desktop">
+            <li>
+              <h3>启动一次桌面客户端</h3>
+              <p>先从 DeepSeek 官方渠道安装 DeepSeek Harness，打开一次后保存工作。<span class="win-only">在系统托盘中完全退出客户端。</span><span class="mac-only">按 Command + Q 完全退出客户端。</span></p>
+            </li>
+            <li>
+              <h3>解压并安装插件市场</h3>
+              <p class="win-only">右键点击下载的 <a href="$win_url" download>Windows ZIP</a>，选择「全部解压」。打开解压后的文件夹，双击 <code>install-dsh-market.cmd</code>。</p>
+              <p class="mac-only">解压下载的 <a href="$mac_url" download>macOS ZIP</a>，保留文件夹内的所有文件。双击 <code>install-dsh-market.command</code>。</p>
+            </li>
+            <li>
+              <h3>打开企业插件市场</h3>
+              <p>提示安装成功后，重新打开 DeepSeek Harness。在左侧选择「企业插件市场」，按需安装企业登录、知识库和远程连接等插件。</p>
+            </li>
+          </ol>
+          <ol class="steps android-steps" id="android-guide">
+            <li class="with-qr">
+              <h3>安装 DSH Mobile</h3>
+              <p>用安卓手机浏览器扫码，或在手机上<a href="$apk_url" download>下载 APK</a> 并安装。需 Android 10 或更高版本。</p>
+              <img src="$apk_qr" alt="DSH Mobile 安卓安装包下载二维码" width="135" height="135">
+            </li>
+            <li>
+              <h3>在电脑上生成配对码</h3>
+              <p>在电脑端安装并启用企业登录和远程连接插件。登录企业账号，打开左侧「远程连接」，显示配对码。</p>
+            </li>
+            <li>
+              <h3>用手机扫码连接</h3>
+              <p>打开 DSH Mobile，扫描电脑上的一次性配对码。配对后即可继续电脑上的会话，请保持电脑唤醒、联网且 DSH 正在运行。</p>
+            </li>
+          </ol>
+          <ol class="steps ios-steps">
+            <li>
+              <h3>在电脑上打开远程连接</h3>
+              <p>iPhone 无需安装 APK。请先在电脑端启用企业登录和远程连接插件，登录企业账号后，打开左侧「远程连接」。</p>
+            </li>
+            <li>
+              <h3>用相机扫描配对码</h3>
+              <p>用 iPhone 相机扫描电脑上显示的一次性配对码，轻点识别出的链接，在 Safari 中打开。</p>
+            </li>
+            <li>
+              <h3>添加到主屏幕</h3>
+              <p>在 Safari 的分享菜单中选择「添加到主屏幕」，方便下次打开。连接期间请保持电脑唤醒、联网且 DSH 正在运行。</p>
+            </li>
+          </ol>
+          <p class="pairing-note">
+            <svg aria-hidden="true"><use href="#shield"/></svg>
+            <span>配对码在 2 分钟内有效，请勿转发。配对后的手机可以访问电脑上的会话和文件。<a href="#unpair">换手机或手机遗失时如何解除配对？</a></span>
+          </p>
+        </fieldset>
+        <details id="sign-in" class="disclosure">
+          <summary><svg aria-hidden="true"><use href="#account"/></svg>首次使用，如何登录企业账号？</summary>
+          <div class="info-columns">
+            <div>
+              <h3>安装企业登录插件</h3>
+              <p>桌面 ZIP 首次只添加插件市场。打开「企业插件市场」，找到企业登录插件，安装后按提示重启 DSH。已有登录页可跳过这一步。</p>
+            </div>
+            <div>
+              <h3>确认所属企业</h3>
+              <p>如果出现「平台与应用」，输入管理员提供的企业编码，点击「解析」。核对企业名称，选择「保存并去登录」。有专属服务地址时请按管理员提供的配置填写。</p>
+            </div>
+            <div>
+              <h3>检查可用工具</h3>
+              <p>用自己的员工账号登录，在「设置 → 企业账号」确认身份。打开市场安装工作需要的工具，在「已安装」里查看版本和启用状态。</p>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section id="faq" class="wrap block faq" aria-labelledby="faq-heading">
+      <div>
+        <h2 id="faq-heading">常见问题</h2>
+        <div class="topics" role="group" aria-label="按主题查看问题" hidden>
+          <button type="button" data-topic="setup" aria-pressed="true">安装与更新</button>
+          <button type="button" data-topic="access" aria-pressed="false">账号与工具</button>
+          <button type="button" data-topic="remote" aria-pressed="false">远程连接</button>
+        </div>
+        <p class="support">仍需帮助？联系企业管理员时，请附上操作系统、插件版本和报错信息。截图前请遮住账号、密钥和配对码。</p>
+      </div>
+      <div class="questions">
+        <details id="choice" data-topic="setup">
+          <summary>第一次使用，该下载哪个安装包？</summary>
+          <p>电脑端先安装 DeepSeek Harness，再下载对应系统的 ZIP 添加企业插件市场。ZIP 不包含桌面客户端。只有手动安装或由企业统一分发时才需要 TGZ。安卓手机可下载 DSH Mobile，iPhone 可直接使用 Safari。<a href="#downloads">返回下载中心</a></p>
+        </details>
+        <details data-topic="setup">
+          <summary>安装时提示「未找到客户端」或「缺少插件包」怎么办？</summary>
+          <p>先确认桌面客户端已启动过一次并完全退出。Mac 用户请将应用放进「应用程序」。重新完整解压 ZIP，保留安装脚本旁边的 <code>dsh-market-installer</code> 文件夹，再双击脚本。自定义安装路径请联系管理员核对。</p>
+        </details>
+        <details id="versions" data-topic="setup">
+          <summary>已经安装旧版插件市场，需要卸载吗？</summary>
+          <p>无需卸载。完全退出 DSH，下载对应系统的 ZIP，完整解压后运行一次安装脚本即可。首次安装只添加市场，已安装的企业登录插件会一并更新，版本较新时会保留。</p>
+        </details>
+        <details data-topic="setup">
+          <summary>显示安装成功，左侧还没有插件市场怎么办？</summary>
+          <p>完全退出并重启桌面客户端，再打开「插件 → 企业插件市场」。如果能在这里打开，请检查侧栏的快捷入口。如果仍找不到，请在插件管理中检查企业插件市场是否启用。</p>
+        </details>
+        <details data-topic="setup">
+          <summary>管理员更换服务域名后，如何同步？</summary>
+          <p>企业插件市场从 v0.6.0 起支持启动时同步。管理员发布新地址后，保存工作，完全退出并重新打开 DSH 即可。旧版需先更新插件市场。设置过专属服务地址的设备，请向管理员确认。</p>
+        </details>
+        <details data-topic="setup">
+          <summary>如何核对下载文件的 SHA-256？</summary>
+          <p>展开安装包下方的「SHA-256 校验值」。在文件所在目录，Windows 用户可用 PowerShell 运行 <code>Get-FileHash -Algorithm SHA256 "文件名"</code>，Mac 用户可用终端运行 <code>shasum -a 256 "文件名"</code>。将「文件名」替换为实际名称，逐位比较结果，忽略大小写。如果不一致，请勿安装。</p>
+        </details>
+        <details data-topic="access">
+          <summary>为什么只看到公开插件？</summary>
+          <p>在电脑上<a href="#sign-in">登录企业账号</a>后，回到市场点击刷新。如果仍然找不到所需工具，请管理员确认工具已经上架并分配给当前企业。</p>
+        </details>
+        <details data-topic="access">
+          <summary>已登录企业账号，还要自己填写模型密钥吗？</summary>
+          <p>如果企业已为你开通托管模型，登录插件会自动获取网关配置。看不到可用模型时，请先确认企业账号和应用，再请管理员检查模型权限与额度。</p>
+        </details>
+        <details data-topic="access">
+          <summary>为什么同事能查到的知识库文档，我查不到？</summary>
+          <p>企业登录模式下，WeKnora 按员工的部门、角色和知识库权限提供内容。在「设置 → 企业账号」核对当前身份，请知识库管理员确认成员关联、文档所在空间和访问权限。</p>
+        </details>
+        <details data-topic="access" id="mes-auth">
+          <summary>简信 MES 显示「待认证」或一直在连接，怎么处理？</summary>
+          <p>在运行 DSH 的电脑上打开市场，找到简信 MES。显示「待认证」时点击「登录授权」，在浏览器完成登录。显示「正在恢复授权」时先点「刷新状态」。如果提示没有权限，请联系 MES 管理员确认账号权限。</p>
+        </details>
+        <details data-topic="access">
+          <summary>使用共用电脑，离开前需要做什么？</summary>
+          <p>保存工作。如果需要移除当前员工的 MES 授权，先在市场对应条目中选择「退出授权」。再打开「设置 → 企业账号」，点击「退出企业账号」。如需隔离本地文件，请使用各自的电脑系统账户。</p>
+        </details>
+        <details data-topic="remote">
+          <summary>扫描下载二维码后，为什么没有连接电脑？</summary>
+          <p>本页二维码用于下载安卓安装包。配对时，在电脑端打开「远程连接」生成一次性配对码，再用 DSH Mobile 或 iPhone 相机扫码。已配对的手机能访问电脑会话和文件，请勿分享配对码。</p>
+        </details>
+        <details data-topic="remote">
+          <summary>配对码过期了怎么办？</summary>
+          <p>一次性配对码有效期为 2 分钟。请在电脑上重新打开「远程连接」，使用新显示的配对码。如果已经提示「手机已配对」，在手机的「已配对设备」里选择原电脑即可。</p>
+        </details>
+        <details data-topic="remote">
+          <summary>电脑锁屏或休眠后，手机还能继续使用吗？</summary>
+          <p>远程连接需要电脑保持唤醒、联网，DSH 正在运行且企业账号已登录。电脑进入休眠后请先唤醒，再从手机重试。如果企业会话过期，请先在电脑上重新登录。</p>
+        </details>
+        <details data-topic="remote" id="unpair">
+          <summary>换手机或手机遗失，怎样断开旧设备？</summary>
+          <p>在电脑打开「远程连接 → 设备管理」，选择「解除配对」，确认后再用新手机扫码。无法使用原电脑时，请尽快联系企业管理员撤销该电脑的远程授权。</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <span>企业 DSH</span><span>适用于 DeepSeek Harness</span>
+      <a href="#overview">回到顶部<svg aria-hidden="true"><use href="#up"/></svg></a>
+    </div>
+  </footer>
+
+  <dialog id="market-preview" aria-label="企业插件市场界面示例">
+    <button type="button" aria-label="关闭" class="close"><svg aria-hidden="true"><use href="#close"/></svg></button>
+  </dialog>
+  <dialog id="mobile-download" aria-labelledby="mobile-title">
+    <button type="button" aria-label="关闭" class="close"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    <h2 id="mobile-title">下载 DSH Mobile</h2>
+    <p>v0.8.9 · Android 10 及以上</p>
+    <figure>
+      <img src="$apk_qr" alt="DSH Mobile 安卓安装包下载二维码" width="180" height="180">
+      <figcaption>用安卓手机浏览器扫码下载</figcaption>
+    </figure>
+    <a class="button primary" href="$apk_url" download>
+      <svg aria-hidden="true"><use href="#down"/></svg>下载 Android APK · 2.7 MiB
+    </a>
+    <p class="pairing">安装后，用 DSH Mobile 扫描电脑端「远程连接」中的配对码。<a href="#install" data-guide="android">查看步骤</a></p>
+    <a href="#install" data-guide="ios" class="text-link">iPhone 免安装连接<svg aria-hidden="true"><use href="#next"/></svg></a>
+  </dialog>
+  <dialog id="release-notes" aria-labelledby="release-title">
+    <button type="button" aria-label="关闭" class="close"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    <h2 id="release-title">企业插件市场 v$version</h2>
+    <p>Windows 与 macOS</p>
+    <h3>启动时同步服务地址</h3>
+    <p>管理员发布新域名后，完全退出并重新打开 DSH，插件市场就会同步最新的服务地址。</p>
+    <h3>简化安装与升级</h3>
+    <p>首次安装只添加企业插件市场。已安装企业登录插件时，安装包会将其更新至 v1.5.0，已有更高版本会保留。</p>
+    <h3>使用手机远程连接时</h3>
+    <p>建议在市场里将远程连接插件更新到 v2.1.2 或更高版本，以便安卓下载码随企业服务域名一起更新。手机端仍使用 DSH Mobile v0.8.9。</p>
+    <a class="button primary" href="#downloads">选择安装包</a>
+  </dialog>
+  <script>$scripts</script>
+</body>
+</html>

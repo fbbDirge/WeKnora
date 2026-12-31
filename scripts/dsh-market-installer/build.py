@@ -1,4 +1,4 @@
-"""Build standalone, versioned market downloads. Never uploads or changes a live page."""
+"""Build desktop login + market installers and a standalone market archive."""
 import argparse
 import hashlib
 import io
@@ -27,7 +27,7 @@ def add(archive, path, data, mode=0o644):
     archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
 
-def installer(platform, version, tarball, payload, helper, login, login_data):
+def installer(platform, version, tarball, payload, helper, login, login_data, login_version):
     mac = platform == "mac"
     label = "macOS" if mac else "Windows"
     folder = "DSH-Market-" + version + "-" + label + "/"
@@ -37,13 +37,14 @@ def installer(platform, version, tarball, payload, helper, login, login_data):
         launcher = launcher.replace("\n", "\r\n")
     quit_app = "按 Command + Q 退出客户端。" if mac else "从系统托盘退出客户端。"
     instructions = "\r\n".join([
-        "DeepSeek Harness 企业插件市场 " + version + " · " + label,
+        f"DeepSeek Harness 企业登录 {login_version} 和企业插件市场 {version} · {label}",
         "",
         "1. 首次使用先安装官方 DeepSeek Harness 并打开一次。" + quit_app,
         "2. 完整解压 ZIP，保留 dsh-market-installer 文件夹。双击 " + script + "。",
-        "3. 提示安装成功后，重新打开 DeepSeek Harness，点击左侧「企业插件市场」。",
+        "3. 提示安装成功后，重新打开 DeepSeek Harness，登录企业账号，点击左侧「企业插件市场」。",
         "",
-        "首次安装只添加市场。已安装企业登录插件的用户会同时升级该插件。",
+        "首次安装会同时安装并启用企业登录和企业插件市场。升级时保留本机较高版本。",
+        "如果之前停用了企业登录插件，可在「插件 → 已安装」中重新启用。",
         "以后管理员发布新域名后，请完全退出并重新打开客户端以同步配置。",
         "安装时请保持联网。无需安装 Node.js 或手动修改客户端文件。",
         "插件包会保存到 DSH_HOME 下的 enterprise-plugins 文件夹，安装后可删除解压目录。",
@@ -72,7 +73,7 @@ def section(items, version):
         <p class="meta">版本 {version} · 官方 DeepSeek Harness 桌面端 · ZIP · {len(data)/1024:.0f} KiB</p></div>
         <a class="download" href="files/{filename}" download>{button}</a></div>
         <p class="instructions">首次使用请先打开一次客户端，再完全退出。{text}安装完成后重新打开客户端，选择左侧「企业插件市场」。</p>
-        <p class="note">首次使用只安装市场。已有登录插件将一并升级。以后更换域名只需重启客户端。</p>
+        <p class="note">首次使用会同时安装企业登录和插件市场。升级时保留本机较高版本。</p>
         <details><summary>查看 SHA-256 校验值</summary><code>{sha256(data)}</code></details></article>''')
     filename, data = items["tgz"]
     cards.append(f'''    <article><div class="release"><div><h2>企业插件市场 · 独立插件</h2>
@@ -109,9 +110,10 @@ def main():
         raise SystemExit("Login archive checksum mismatch")
     with tarfile.open(login, "r:gz") as tgz:
         pkg = json.load(tgz.extractfile("package/package.json"))
-        if pkg.get("name") != "@wxg-prc-cpg/dsh-enterprise-login" or pkg.get("version") != login_version:
+        if (pkg.get("name") != "@wxg-prc-cpg/dsh-enterprise-login" or pkg.get("version") != login_version
+                or not pkg.get("dsh", {}).get("bundle")):
             raise SystemExit("Invalid login archive")
-    items = {p: installer(p, version, tarball, data, helper, login, login_data) for p in ("mac", "win")}
+    items = {p: installer(p, version, tarball, data, helper, login, login_data, login_version) for p in ("mac", "win")}
     items["tgz"] = tarball.name, data
     for filename, payload in items.values():
         (out / filename).write_bytes(payload)

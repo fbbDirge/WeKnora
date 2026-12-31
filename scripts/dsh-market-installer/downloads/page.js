@@ -36,7 +36,7 @@
       help.dataset.guide = platform
       if (mobile) help.querySelector('span').textContent = '配对指南'
     }
-    const label = { win: '下载 Windows 插件', mac: '下载 macOS 插件', android: '下载 Android 版', ios: '手机连接指南' }
+    const label = { win: '下载 Windows 版', mac: '下载 Mac 版', android: '下载 Android 版', ios: '手机连接指南' }
     const mark = { win: 'windows', mac: 'apple', android: 'android', ios: 'phone' }
     primary.querySelector('span').textContent = label[platform]
     primary.querySelector('use').setAttribute('href', '#' + mark[platform])

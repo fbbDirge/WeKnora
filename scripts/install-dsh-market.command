@@ -20,7 +20,7 @@ for candidate in "${DSH_APP_DIR:-}" "/Applications/DeepSeek Harness.app" "$HOME/
 done
 [[ -n "$app" ]] || fail '未找到官方客户端。请把 DeepSeek Harness 拖到「应用程序」，启动一次后退出再安装。'
 binary="$app/Contents/MacOS/DeepSeek Harness"
-echo '正在准备安装企业插件市场…'
+echo '正在准备安装企业登录和企业插件市场…'
 running() { ps -ax -o comm= | grep -Fqx -- "$binary"; }
 if running; then
   echo '请先保存工作，按 Command + Q 完全退出 DeepSeek Harness。退出后安装将自动继续。'

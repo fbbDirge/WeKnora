@@ -1,0 +1,10 @@
+{
+  "name": "DSH-Enterprise-win-x64-f311fc47d6e6.exe",
+  "sha256": "f311fc47d6e6928e32bad1bcd0821f9f885873a1f040f48cb5c70a044cb9a26c",
+  "size": 313903768,
+  "market": "0.6.1",
+  "login": "1.5.2",
+  "clients": {
+    "win-x64": "0.4.0-rc.2"
+  }
+}

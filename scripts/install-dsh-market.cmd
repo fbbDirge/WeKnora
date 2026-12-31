@@ -10,7 +10,7 @@ if not exist "%DSH_MARKET_SCRIPT%" (
 )
 set "NODE_OPTIONS="
 set "NODE_PATH="
-echo 正在准备安装企业插件市场…
+echo 正在准备安装企业登录和企业插件市场…
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command ^
   "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);" ^
   "$roots=@($env:DSH_APP_DIR); $keys=@('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*');" ^

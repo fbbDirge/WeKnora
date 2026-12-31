@@ -8,12 +8,12 @@ const { createHash, randomUUID } = require('node:crypto')
 const { spawnSync } = require('node:child_process')
 
 const name = 'dsh-enterprise-market'
-const version = '0.6.0'
-const digest = 'f96afd8cd7af82b3eb83e00b9a673d46a5a25e0e17485e81ffa48e86b61256b2'
+const version = '0.6.1'
+const digest = '920189b612db0002dca891bf1a264e6154dd4e64e941273efef36c6e2deabfdc'
 const filename = name + '-' + version + '.tgz'
 const loginName = '@wxg-prc-cpg/dsh-enterprise-login'
-const loginVersion = '1.5.0'
-const loginDigest = '0461460c7005b7f62cb923d8ee2d73ecc333c7b1b2601c4d2112b68e65b2a133'
+const loginVersion = '1.5.2'
+const loginDigest = '8a130df4facedc2df7f8bc48e29de117798d177540c20ddffa790b8606b9a397'
 const loginFile = 'wxg-prc-cpg-dsh-enterprise-login-' + loginVersion + '.tgz'
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
@@ -102,22 +102,22 @@ function addPlugin(home, ...files) {
   }
 }
 
-// DSH keeps disabled bundles disabled on upgrade. Only add the market to the
-// selection, after verifying the installed package. Preserve the previous file.
-function enableMarket(file, manifest, before) {
+// Enable both on a fresh install. Respect an explicitly disabled login on upgrade.
+function enableBundles(file, manifest, before, required) {
   const bundles = manifest.dsh?.profile?.bundles
   if (!Array.isArray(bundles)) throw Error('无法识别桌面插件列表，请打开客户端检查「插件 → 已安装」。')
-  if (bundles.includes(name)) return
+  const missing = required.filter(id => !bundles.includes(id))
+  if (!missing.length) return
   const backup = file + '.before-market-' + randomUUID() + '.bak'
   const temp = backup + '.tmp'
-  bundles.push(name)
+  bundles.push(...missing)
   fs.writeFileSync(backup, before, { flag: 'wx', mode: 0o600 })
   fs.writeFileSync(temp, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
   try {
     if (!fs.readFileSync(file).equals(before)) throw Error('桌面配置已变化，请退出客户端后重试。')
     fs.renameSync(temp, file)
   } finally { fs.rmSync(temp, { force: true }) }
-  console.log('已启用企业插件市场，原配置备份位于 ' + backup)
+  console.log('已更新插件启用状态，原配置备份位于 ' + backup)
 }
 
 function installedLogin(profile, manifest) {
@@ -138,29 +138,32 @@ function install(home, bytes, add = addPlugin) {
   const current = installed(profile, initial)
   const keep = current === version || newer(current)
   const previousLogin = installedLogin(profile, initial)
-  const updateLogin = previousLogin && previousLogin !== loginVersion && !newer(previousLogin, loginVersion)
+  const keepLogin = previousLogin === loginVersion || newer(previousLogin, loginVersion)
+  const enableLogin = !previousLogin || initial.dsh.profile.bundles.includes(loginName)
+  const loginPayload = keepLogin ? null : readArchive(loginFile, loginDigest)
   const sources = []
   if (!keep) {
     sources.push(keepArchive(home, bytes))
     console.log(current ? '正在更新企业插件市场 ' + current + ' → ' + version : '正在安装企业插件市场 ' + version)
   }
-  // An old login plugin can keep pointing at the retired host even when
-  // the market is up to date. Never install login into a market-only profile.
-  if (updateLogin) {
-    const payload = readArchive(loginFile, loginDigest)
-    sources.push(keepArchive(home, payload, 'wxg-prc-cpg-dsh-enterprise-login', loginVersion, loginDigest))
-    console.log('正在升级现有企业登录插件 ' + previousLogin + ' → ' + loginVersion)
+  if (loginPayload) {
+    sources.push(keepArchive(home, loginPayload, 'wxg-prc-cpg-dsh-enterprise-login', loginVersion, loginDigest))
+    console.log(previousLogin ? '正在更新企业登录插件 ' + previousLogin + ' → ' + loginVersion : '正在安装企业登录插件 ' + loginVersion)
   }
   if (sources.length) add(home, ...sources)
   const before = fs.readFileSync(file)
   const manifest = JSON.parse(before.toString('utf8').replace(/^\uFEFF/, ''))
   const actual = installed(profile, manifest)
   if (!actual || actual !== (keep ? current : version)) throw Error('未能确认安装版本，请在「插件 → 已安装」中检查。')
-  if (updateLogin && installedLogin(profile, manifest) !== loginVersion) throw Error('登录插件升级未完成，请重新运行。')
-  enableMarket(file, manifest, before)
-  if (!readJson(file).dsh.profile.bundles.includes(name)) throw Error('企业插件市场尚未启用，请在「插件 → 已安装」中启用。')
+  const actualLogin = installedLogin(profile, manifest)
+  if (actualLogin !== (keepLogin ? previousLogin : loginVersion)) throw Error('企业登录插件安装未完成，请重新运行。')
+  const required = enableLogin ? [name, loginName] : [name]
+  enableBundles(file, manifest, before, required)
+  const selected = readJson(file).dsh.profile.bundles
+  if (!required.every(id => selected.includes(id))) throw Error('插件尚未启用，请在「插件 → 已安装」中检查。')
   console.log('\n企业插件市场 ' + actual + (keep ? ' 已安装，保留现有版本。' : ' 安装成功。'))
-  if (updateLogin) console.log('企业登录插件已升级至 ' + loginVersion)
+  console.log('企业登录插件 ' + actualLogin + (keepLogin ? ' 已安装，保留现有版本。' : ' 安装成功。'))
+  if (!selected.includes(loginName)) console.log('企业登录插件仍处于停用状态。如需使用，请在「插件 → 已安装」中启用。')
   console.log('请重新打开 DeepSeek Harness。以后管理员发布域名变更后，完全退出并重启客户端即可同步。')
 }
 
@@ -168,4 +171,4 @@ if (require.main === module) {
   try { install(dshHome(), archive()) }
   catch (error) { console.error('\n' + error.message); process.exitCode = 1 }
 }
-module.exports = { archive, install, newer, version, digest, filename, loginName, loginVersion }
+module.exports = { archive, install, newer, version, digest, filename, loginName, loginVersion, loginFile, dshHome }
